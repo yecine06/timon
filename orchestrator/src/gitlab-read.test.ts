@@ -271,7 +271,7 @@ test('typed failures: 401, 403, 404, 429, vault identity missing, each worded wi
   assert.ok(!d.ok);
 });
 
-test('the adapter of a GitLab project carries the reader; the client has no write method', () => {
+test('the adapter of a GitLab project carries the reader and the writer; the client has one write method, behind an allow-list', () => {
   const gitlabSetting = parseStoredIntegration(JSON.stringify({
     mode: 'pr', remote: 'origin', target: 'develop', forge: 'gitlab', host: 'gitlab.selp.fr',
     project_path: 'it/infra/app', secret_identity: 'GITLAB_READ', branch_prefix: '',
@@ -279,5 +279,6 @@ test('the adapter of a GitLab project carries the reader; the client has no writ
   const adapter = forgeAdapterFor(gitlabSetting, 'selp-app');
   assert.equal(adapter.forge, 'gitlab');
   assert.equal(adapter.forge === 'gitlab' && typeof adapter.reader.checks, 'function');
-  assert.deepEqual(Object.keys(gitlab({}).client).sort(), ['get', 'getAll', 'host', 'project']);
+  assert.equal(adapter.forge === 'gitlab' && typeof adapter.writer.openMergeRequest, 'function');
+  assert.deepEqual(Object.keys(gitlab({}).client).sort(), ['get', 'getAll', 'host', 'project', 'send']);
 });

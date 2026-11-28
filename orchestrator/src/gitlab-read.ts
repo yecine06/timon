@@ -28,7 +28,10 @@ export type GitlabRepository = {
   pathWithNamespace: string;
   /** The project's own default branch: how a later step reads its target. */
   defaultBranch: string | null;
+  /** Names as GitLab holds them: a name may be a wildcard (`release/*`). */
   protectedBranches: { name: string; allowForcePush: boolean }[];
+  /** The list hit the page bound: a branch missing from it is NOT known to be unprotected. */
+  protectedTruncated: boolean;
 };
 
 export type GitlabMergeRequestState = {
@@ -180,7 +183,7 @@ export function gitlabReader(client: GitlabClient, projectPath: string | null): 
         const name = str(b['name']);
         return name ? [{ name: boundedText(name, 300), allowForcePush: b['allow_force_push'] === true }] : [];
       });
-      return { ok: true as const, repository: { pathWithNamespace, defaultBranch: str(project['default_branch']), protectedBranches } };
+      return { ok: true as const, repository: { pathWithNamespace, defaultBranch: str(project['default_branch']), protectedBranches, protectedTruncated: protectedList.truncated } };
     }),
 
     mergeRequest: (iid) => guarded(iid, scopeOf(iid), async () => {
