@@ -35,7 +35,7 @@ import {
 import { projectOfTask, registeredProjects, resolveBrowserProject, taskIdOfSource } from './browser-project.js';
 import { noteToolCalls, noteToolResults, type WriteScope } from './cross-project-writes.js';
 import {
-  forgeContextOf, forgeForcedSkills, forgePreambleSection, forgeProjectSlug, isForeignForgeSkill, type ForgeContext,
+  forgeContextOf, forgeForcedSkills, forgePreambleSection, forgeSkillContent, forgeProjectSlug, isForeignForgeSkill, type ForgeContext,
 } from './forge-prompt.js';
 import { dropAgentMemory, holdAgentMemory, restoreAgentMemory } from './agent-memory-trash.js';
 import { listProjects, readRoles, writeRoles, readProjectMemory } from './projects.js';
@@ -1392,14 +1392,16 @@ export function buildSkillsBlock(
   forge?: ForgeContext | null,
 ): { block: string; skills: NonNullable<PromptSegment['skills']> } {
   const resolved = resolveSpawnSkills(agentName, cfg, forcedSkills, draft, forge);
+  const forgeOf = forge !== undefined ? forge : forgeContextOf(forgeProjectSlug(cfg));
   if (resolved.length === 0) return { block: '', skills: [] };
   const found = new Map(readSkillsContent(resolved.map((s) => s.id)).map((s) => [s.id, s.content]));
   const skills: NonNullable<PromptSegment['skills']> = [];
   const onDemand = canReadSkillOnDemand(caps);
   const promptFiles: PromptFilesBudget = { left: REMOTE_SKILL_FILES_PROMPT_BUDGET, leftOut: new Map() };
   for (const r of resolved) {
-    const content = found.get(r.id);
-    if (content === undefined) continue;
+    const stored = found.get(r.id);
+    if (stored === undefined) continue;
+    const content = forgeSkillContent(r.id, stored, forgeOf);
     const mode = onDemand ? r.mode : 'import';
     const text = mode === 'import' ? skillPastedContent(r.id, content, caps, promptFiles) : skillPromptContent(r.id, mode, content);
     // This text is all such a backend gets of the folder, so a vault value in it

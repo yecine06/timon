@@ -18,6 +18,8 @@ const { getBackend } = await import('./backends/index.js');
 const { updateProjectIntegration } = await import('./project-integration.js');
 const { upsertSkill } = await import('./skills.js');
 const { putSkillAttachment } = await import('./skill-attachments.js');
+const { PRODUCT_SKILLS } = await import('./skills-product.js');
+const { forgeSkillContent, forgeContextOf } = await import('./forge-prompt.js');
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'timon-forge-prompt-')));
 
@@ -99,4 +101,49 @@ test('a project with no setting keeps the GitHub preamble, and an agent with no 
   const free = promptFor(null);
   assert.doesNotMatch(free.preamble, /GitLab/);
   assert.match(free.preamble, /pull request/);
+});
+
+const shipped = (id: string): string => PRODUCT_SKILLS.find((k) => k.id === id)!.content;
+const PR_FLOW = /pull request|\bPRs?\b|--landing|timon pr |pr_open|pr_branch|pr_land|\bgh\b|github/i;
+
+test('the shipped flow skills read without any GitHub flow on a GitLab project', () => {
+  const lab = forgeContextOf(gitlab);
+  for (const id of ['timon-task', 'timon-worktree']) {
+    const text = forgeSkillContent(id, shipped(id), lab);
+    assert.notEqual(text, shipped(id), `${id} is worded for GitLab`);
+    assert.doesNotMatch(text, PR_FLOW, `${id} keeps no pull request vocabulary`);
+    assert.match(text, /timon task done/, `${id} keeps its closing protocol`);
+  }
+  assert.match(forgeSkillContent('timon-task', shipped('timon-task'), lab), /merge request/);
+  assert.match(forgeSkillContent('timon-task', shipped('timon-task'), lab), /### Series fallback plan/);
+  assert.match(forgeSkillContent('timon-worktree', shipped('timon-worktree'), lab), /## Hard rules/);
+});
+
+test('GitHub, no setting and other skills are returned byte for byte', () => {
+  for (const slug of [github, unset]) {
+    for (const id of ['timon-task', 'timon-worktree', 'timon-delegate']) {
+      assert.equal(forgeSkillContent(id, shipped(id), forgeContextOf(slug)), shipped(id));
+    }
+  }
+  assert.equal(forgeSkillContent('timon-task', 'x', null), 'x');
+  assert.equal(forgeSkillContent('timon-delegate', shipped('timon-delegate'), forgeContextOf(gitlab)), shipped('timon-delegate'));
+});
+
+test('the same agent gets different timon-task and timon-worktree on a GitLab and a GitHub project', () => {
+  upsertSkill('timon-task', shipped('timon-task'));
+  upsertSkill('timon-worktree', shipped('timon-worktree'));
+  upsertSkill('git-publish', '---\nname: git-publish\ndescription: publish\n---\nMARKER-GH-PUBLISH gh repo create\n');
+  putSkillAttachment({ scope: 'global', target: '', skill: 'timon-task', mode: 'import', exclude: false });
+  putSkillAttachment({ scope: 'global', target: '', skill: 'timon-worktree', mode: 'import', exclude: false });
+  putSkillAttachment({ scope: 'global', target: '', skill: 'git-publish', mode: 'import', exclude: false });
+  const lab = promptFor(gitlab).skills;
+  const hub = promptFor(github).skills;
+  assert.match(lab, /# Skill: timon-task/);
+  assert.match(lab, /# Skill: timon-worktree/);
+  assert.doesNotMatch(lab, PR_FLOW);
+  assert.match(hub, /Projects that land through a pull request/);
+  assert.match(hub, /--landing pr/);
+  assert.match(hub, /MARKER-GH-PUBLISH/);
+  assert.doesNotMatch(hub, /selp-dev-workflow|merge request/);
+  assert.equal(promptFor(unset).skills, hub);
 });
