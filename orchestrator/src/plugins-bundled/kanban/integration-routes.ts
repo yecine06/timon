@@ -249,13 +249,18 @@ export function registerIntegrationRoutes(app: Router, deps: IntegrationRouteDep
       res.status(409).json(apiError('integration_invalid', `the stored setting is invalid: ${read.invalid}`, { detail: read.invalid }));
       return;
     }
-    let checked = read.integration;
+    // `gh` is GitHub's client: a GitLab project has no account to check here.
+    if (read.integration.forge !== 'github') {
+      res.status(409).json(apiError('integration_forge', 'this check signs in with gh and applies to GitHub projects only'));
+      return;
+    }
+    let checked: ProjectIntegration = read.integration;
     if (drafted) {
       // `local` so a draft without its account still reaches gh: the check is
       // what tells the person which login to type.
       try {
         checked = checkProjectIntegration(
-          { ...read.integration, ...draft.data, mode: 'local' }, deps.home ? { home: deps.home } : {},
+          { ...read.integration, ...draft.data, mode: 'local' } as ProjectIntegration, deps.home ? { home: deps.home } : {},
         );
       } catch (err) { answerError(res, err); return; }
     }

@@ -22,6 +22,7 @@ import { z } from 'zod';
 import { dbApi } from './db.js';
 import { checkRemoteUrl, REMOTE_URL_MESSAGES } from './git-remote-url.js';
 import { missionWritableProblem } from './host/mission-writable.js';
+import { SECRET_NAME_RE } from './secrets/resolve.js';
 import { isPlausibleGitRef } from './task-git.js';
 
 /** `local`: the base is merged into as it is (the current pipelines).
@@ -39,7 +40,8 @@ export type ContributorConflictMode = (typeof CONTRIBUTOR_CONFLICT_MODES)[number
 
 /** Forges the daemon knows how to open a pull request on. Others land by hand
  *  (`mark-merged`). */
-export const INTEGRATION_FORGES = ['github'] as const;
+export const INTEGRATION_FORGES = ['github', 'gitlab'] as const;
+export type IntegrationForge = (typeof INTEGRATION_FORGES)[number];
 
 // GitHub's own rule: 1 to 39 characters, letters, digits and single inner dashes.
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
@@ -65,14 +67,49 @@ const RemoteUrl = z.string().trim().superRefine((value, ctx) => {
   if (!check.ok) ctx.addIssue({ code: 'custom', message: REMOTE_URL_MESSAGES[check.reason] });
 });
 
-export const ProjectIntegrationSchema = z.object({
+// The forge host of a GitLab project: a bare DNS name. The daemon always speaks
+// https to it, and the vault's broker allow-list holds names without a port, so
+// a scheme, a credential, a port, a path or a query has no place in the setting.
+const GITLAB_HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+// `group/subgroup/project`: two or more segments, no dot-only segment, no `.git`.
+const GITLAB_PROJECT_SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+
+/** Why `value` cannot be a GitLab host, or null. Never quotes it: a mistyped
+ *  value may carry a credential. */
+export function gitlabHostProblem(value: string): string | null {
+  const host = value.trim();
+  if (/^https?:\/\//i.test(host)) {
+    if (!/^https:\/\//i.test(host)) return 'host must be https';
+    return 'host is a bare name like "gitlab.example.com": no scheme, credentials, port or path';
+  }
+  if (/[@/:?#\\\s]/.test(host)) return 'host is a bare name like "gitlab.example.com": no scheme, credentials, port or path';
+  if (!GITLAB_HOST.test(host.toLowerCase())) return 'host is not a valid DNS name';
+  return null;
+}
+
+const GitlabHost = z.string().trim().superRefine((value, ctx) => {
+  const problem = gitlabHostProblem(value);
+  if (problem) ctx.addIssue({ code: 'custom', message: problem });
+}).transform((value) => value.toLowerCase());
+
+const GitlabProjectPath = z.string().trim().max(255).superRefine((value, ctx) => {
+  const parts = value.split('/');
+  const ok = parts.length >= 2 && parts.every((part) => GITLAB_PROJECT_SEGMENT.test(part) && part !== '.' && !part.endsWith('.git'))
+    && parts.every((part) => !part.includes('..'));
+  if (!ok) ctx.addIssue({ code: 'custom', message: 'project_path is "group/project" or "group/subgroup/project", without ".git"' });
+});
+
+// A reference to a vault identity, never its value.
+const SecretIdentityName = z.string().trim().regex(SECRET_NAME_RE, 'secret_identity is the NAME of a vault identity, like GITLAB_API_TOKEN');
+
+// A GitLab branch is named after its ticket (`SELP-1234_short-description`):
+// the prefix may be empty, so nothing forced in front of it breaks that format.
+const GitlabBranchPrefix = z.union([z.literal(''), BranchPrefix]);
+
+const CommonFields = {
   mode: z.enum(PROJECT_INTEGRATION_MODES),
   remote: GitName,
   target: GitName,
-  forge: z.enum(INTEGRATION_FORGES),
-  account: Account.nullable(),
-  gh_config_dir: GhConfigDir.nullable(),
-  branch_prefix: BranchPrefix,
   // Added after the first stored settings: a row without it reads as unset.
   remote_url: RemoteUrl.nullable().default(null),
   // Added with fork support: where the branch is pushed when the account
@@ -81,12 +118,69 @@ export const ProjectIntegrationSchema = z.object({
   push_remote_url: RemoteUrl.nullable().default(null),
   // Added later still: a row without it asks the contributor.
   contributor_conflicts: z.enum(CONTRIBUTOR_CONFLICT_MODES).default('ask'),
+};
+
+export const GithubIntegrationSchema = z.object({
+  ...CommonFields,
+  forge: z.literal('github'),
+  account: Account.nullable(),
+  gh_config_dir: GhConfigDir.nullable(),
+  branch_prefix: BranchPrefix,
 }).strict();
 
-export type ProjectIntegration = z.infer<typeof ProjectIntegrationSchema>;
+export const GitlabIntegrationSchema = z.object({
+  ...CommonFields,
+  forge: z.literal('gitlab'),
+  host: GitlabHost,
+  project_path: GitlabProjectPath.nullable().default(null),
+  secret_identity: SecretIdentityName.nullable().default(null),
+  branch_prefix: GitlabBranchPrefix,
+  // `gh` plays no part on GitLab: kept null so code that reads these two
+  // fields on any setting sees "none" instead of an undefined.
+  account: z.null().default(null),
+  gh_config_dir: z.null().default(null),
+}).strict();
+
+/** The forge a remote URL belongs to, when its host says so. Only the public
+ *  hosts and a name that starts with `gitlab.` are told apart: the rest is
+ *  GitHub, as every setting was before GitLab existed. */
+export function detectForge(remoteUrl: string | null | undefined): IntegrationForge {
+  if (!remoteUrl) return 'github';
+  const check = checkRemoteUrl(remoteUrl.trim());
+  if (!check.ok) return 'github';
+  const host = remoteUrlHost(check.url);
+  if (host && (host === 'gitlab.com' || host.startsWith('gitlab.'))) return 'gitlab';
+  return 'github';
+}
+
+function remoteUrlHost(url: string): string | null {
+  try {
+    if (/^[a-z+]+:\/\//i.test(url)) return new URL(url).hostname.toLowerCase();
+  } catch { return null; }
+  const scp = /^(?:[^@/:]+@)?([^@/:]+):/.exec(url);
+  return scp ? scp[1]!.toLowerCase() : null;
+}
+
+/** A stored row written before `forge` was a field has none: it is read from
+ *  `remote_url`, and falls back to GitHub, the only forge those rows knew. */
+function withDetectedForge(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw;
+  const record = raw as Record<string, unknown>;
+  if (record['forge'] !== undefined) return raw;
+  return { ...record, forge: detectForge(typeof record['remote_url'] === 'string' ? record['remote_url'] : null) };
+}
+
+const IntegrationUnion = z.discriminatedUnion('forge', [GithubIntegrationSchema, GitlabIntegrationSchema]);
+
+export const ProjectIntegrationSchema = z.preprocess(withDetectedForge, IntegrationUnion);
+
+export type GithubIntegration = z.infer<typeof GithubIntegrationSchema>;
+export type GitlabIntegration = z.infer<typeof GitlabIntegrationSchema>;
+export type ProjectIntegration = GithubIntegration | GitlabIntegration;
 
 /** Body of a write: only the fields to change; `null` clears `account`,
- *  `gh_config_dir`, `remote_url` or `push_remote_url`. Unknown keys are refused rather than dropped. */
+ *  `gh_config_dir`, `remote_url`, `push_remote_url`, `project_path` or `secret_identity`.
+ *  Unknown keys are refused rather than dropped. */
 export const ProjectIntegrationPatchSchema = z.object({
   mode: z.enum(PROJECT_INTEGRATION_MODES).optional(),
   remote: GitName.optional(),
@@ -94,7 +188,10 @@ export const ProjectIntegrationPatchSchema = z.object({
   forge: z.enum(INTEGRATION_FORGES).optional(),
   account: Account.nullable().optional(),
   gh_config_dir: GhConfigDir.nullable().optional(),
-  branch_prefix: BranchPrefix.optional(),
+  host: GitlabHost.optional(),
+  project_path: GitlabProjectPath.nullable().optional(),
+  secret_identity: SecretIdentityName.nullable().optional(),
+  branch_prefix: z.union([z.literal(''), BranchPrefix]).optional(),
   remote_url: RemoteUrl.nullable().optional(),
   push_remote_url: RemoteUrl.nullable().optional(),
   contributor_conflicts: z.enum(CONTRIBUTOR_CONFLICT_MODES).optional(),
@@ -102,7 +199,9 @@ export const ProjectIntegrationPatchSchema = z.object({
 
 export type ProjectIntegrationPatch = z.infer<typeof ProjectIntegrationPatchSchema>;
 
-export const DEFAULT_PROJECT_INTEGRATION: Readonly<ProjectIntegration> = Object.freeze({
+// The setting of a project nobody configured: GitHub, as every project was
+// before GitLab existed. It is per project and never a global choice.
+export const DEFAULT_PROJECT_INTEGRATION: Readonly<GithubIntegration> = Object.freeze({
   mode: 'local',
   remote: 'origin',
   target: 'main',
@@ -180,9 +279,20 @@ function projectFolders(): string[] {
   return dbApi.listProjectRows().map((row) => row.cwd).filter((cwd): cwd is string => !!cwd);
 }
 
-/** Checks what zod cannot: the folder against the machine, and an account in
- *  `pr` mode. Returns the setting as it will be stored. */
+/** Checks what zod cannot: the folder against the machine, and what `pr` mode
+ *  needs from the forge. Returns the setting as it will be stored. */
 export function checkProjectIntegration(value: ProjectIntegration, opts: GhConfigDirOptions = {}): ProjectIntegration {
+  if (value.forge === 'gitlab') {
+    if (value.mode === 'pr') {
+      if (!value.secret_identity) {
+        throw new ProjectIntegrationError('invalid', 'mode "pr" on GitLab needs the vault identity that holds the token (secret_identity)');
+      }
+      if (!value.project_path) {
+        throw new ProjectIntegrationError('invalid', 'mode "pr" on GitLab needs the project path (project_path), like group/subgroup/project');
+      }
+    }
+    return value;
+  }
   if (value.mode === 'pr' && !value.account) {
     throw new ProjectIntegrationError('invalid', 'mode "pr" needs the GitHub account gh must be signed in as (account)');
   }
@@ -219,6 +329,33 @@ export function readProjectIntegration(slug: string): ProjectIntegrationRead {
   return parseStoredIntegration(row.integration);
 }
 
+const FORGE_ONLY_FIELDS = ['account', 'gh_config_dir', 'host', 'project_path', 'secret_identity'] as const;
+
+/**
+ * What a patch is laid over. Normally the current setting; when the patch moves
+ * the project to another forge, only the fields both forges share survive, so
+ * a GitHub account never lingers on a GitLab setting. GitLab has no silent
+ * default: the target branch and the host are named in the same write, and the
+ * branch prefix restarts empty so the ticket-named branch format is not broken.
+ */
+function baseForPatch(current: ProjectIntegrationRead, patch: ProjectIntegrationPatch): ProjectIntegration | Record<string, unknown> | ProjectIntegrationError {
+  const from = current.integration;
+  if (patch.forge === undefined || patch.forge === from.forge) return from;
+  const kept: Record<string, unknown> = { ...from };
+  for (const field of FORGE_ONLY_FIELDS) delete kept[field];
+  if (patch.forge === 'gitlab') {
+    if (patch.target === undefined) {
+      return new ProjectIntegrationError('invalid', 'target is required when a project moves to GitLab: read the default branch on GitLab and name it, nothing is assumed');
+    }
+    kept['branch_prefix'] = '';
+    return kept;
+  }
+  kept['account'] = null;
+  kept['gh_config_dir'] = null;
+  kept['branch_prefix'] = DEFAULT_PROJECT_INTEGRATION.branch_prefix;
+  return kept;
+}
+
 /**
  * Applies `body` (a patch, validated here) over the current setting, or over
  * the default when there is none or it no longer validates, checks the result
@@ -233,7 +370,9 @@ export function updateProjectIntegration(
   const current = readProjectIntegration(slug);
   const patch = ProjectIntegrationPatchSchema.safeParse(body ?? {});
   if (!patch.success) throw new ProjectIntegrationError('invalid', zodMessage(patch.error));
-  const merged = ProjectIntegrationSchema.safeParse({ ...current.integration, ...patch.data });
+  const base = baseForPatch(current, patch.data);
+  if (base instanceof ProjectIntegrationError) throw base;
+  const merged = ProjectIntegrationSchema.safeParse({ ...base, ...patch.data });
   if (!merged.success) throw new ProjectIntegrationError('invalid', zodMessage(merged.error));
   const { guard, ...checkOpts } = opts;
   const value = checkProjectIntegration(merged.data, checkOpts);
@@ -246,11 +385,13 @@ export function updateProjectIntegration(
 
 /** The fields that decide where a contributor's conflict resolution is
  *  fetched from and pushed to, and as whom (`forge-conflicts.ts`). */
-export const PUSH_TARGET_FIELDS = ['remote_url', 'push_remote_url', 'account', 'gh_config_dir', 'mode', 'remote'] as const;
+export const PUSH_TARGET_FIELDS = ['remote_url', 'push_remote_url', 'forge', 'account', 'gh_config_dir', 'host', 'project_path', 'secret_identity', 'mode', 'remote'] as const;
 
 /** The push-target fields `next` changes from `current`. */
 export function changedPushTargetFields(current: ProjectIntegration, next: ProjectIntegration): string[] {
-  return PUSH_TARGET_FIELDS.filter((field) => current[field] !== next[field]);
+  const before: Record<string, unknown> = { ...current };
+  const after: Record<string, unknown> = { ...next };
+  return PUSH_TARGET_FIELDS.filter((field) => before[field] !== after[field]);
 }
 
 /** Back to the local merge. */

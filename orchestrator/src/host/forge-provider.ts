@@ -84,11 +84,41 @@ export function githubProvider(configDir: string | null, runners: ForgeRunners =
   });
 }
 
-/** The provider of a project's integration setting. GitHub is the only forge
- *  the setting allows today; a kind without a provider is refused. */
+export const GITLAB_VOCABULARY: Readonly<ForgeVocabulary> = Object.freeze({
+  change: 'merge request', abbreviation: 'MR', changeRef: '!', owner: 'namespace',
+});
+
+/** The words a forge uses for a change request. Texts shown to a person call
+ *  it a "MR" on GitLab and a "PR" on GitHub: take the word from here. */
+export function forgeVocabulary(forge: string): Readonly<ForgeVocabulary> {
+  return forge === 'gitlab' ? GITLAB_VOCABULARY : GITHUB_VOCABULARY;
+}
+
+/** `MR` on GitLab, `PR` on GitHub (and on any forge not known: GitHub's words). */
+export function mrLabel(forge: string): string {
+  return forgeVocabulary(forge).abbreviation;
+}
+
+/** `merge request` on GitLab, `pull request` on GitHub. */
+export function changeLabel(forge: string): string {
+  return forgeVocabulary(forge).change;
+}
+
+/** What a forge the daemon cannot drive yet answers when asked for a provider. */
+export class ForgeUnsupportedError extends Error {
+  constructor(readonly forge: string) {
+    super(`no provider for the forge "${forge}"`);
+    this.name = 'ForgeUnsupportedError';
+  }
+}
+
+/** The provider of a project's integration setting: the one place a setting
+ *  becomes a forge client. The forge is the project's own; nothing global
+ *  decides it. GitLab has an HTTP client (`gitlab-client.ts`) but no
+ *  `ForgeProvider` yet, and is refused here rather than handled as GitHub. */
 export function forgeFor(
   integration: { forge: string; gh_config_dir: string | null }, runners: ForgeRunners = {},
 ): ForgeProvider {
   if (integration.forge === 'github') return githubProvider(integration.gh_config_dir, runners);
-  throw new Error(`no provider for the forge "${integration.forge}"`);
+  throw new ForgeUnsupportedError(integration.forge);
 }
