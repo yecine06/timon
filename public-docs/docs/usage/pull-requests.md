@@ -126,6 +126,7 @@ timon project set-integration my-app --forge gitlab --host gitlab.example.com \
 - `--target` has no default on GitLab: name the branch your project merges into (its default branch on GitLab).
 - The branch prefix starts empty, so a branch can be named after its ticket.
 - Texts say "MR" for a GitLab project and "PR" for a GitHub one.
+- The agents follow the forge of the project they work in, and nothing else. On a GitLab project a mission is told to speak of merge requests, to merge into the project's own `--target`, to name branches after the ticket (and to block the task when there is none), to use the GitLab API through the vault identity, to wait for the pipeline of the merge request's head before a review, and never to push to a protected branch, force-push, merge, start a deployment or change a CI variable or a project setting. It also gets the skills `selp-dev-workflow` and `selp-gitlab-mr` when your skills hold them. A GitHub project, or one with no setting, gets none of this, and never those two skills.
 
 This step only stores the setting and lets the daemon read from GitLab; opening and following merge requests comes next.
 
