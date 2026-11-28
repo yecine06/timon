@@ -125,6 +125,24 @@ export async function brokerHttpCall(
   caller: BrokerCaller,
   deps: BrokerDeps = {},
 ): Promise<BrokerHttpResult> {
+  const { status, body, host } = await brokerHttpCallWithHeaders(request, caller, deps);
+  return { status, body, host };
+}
+
+/** The only response headers a daemon-side caller may read back: pagination
+ *  and back-off hints, none of which can carry the credential. */
+export const BROKER_READABLE_HEADERS = ['x-next-page', 'retry-after'] as const;
+
+/**
+ * Same call as `brokerHttpCall`, for daemon code that needs pagination or
+ * back-off hints. Agents and plugins keep the narrower result: only the
+ * allow-listed headers come back, scrubbed like the body.
+ */
+export async function brokerHttpCallWithHeaders(
+  request: BrokerHttpRequest,
+  caller: BrokerCaller,
+  deps: BrokerDeps = {},
+): Promise<BrokerHttpResult & { headers: Record<string, string> }> {
   const listSecrets = deps.listSecrets ?? (() => dbApi.listSecrets());
   const openValue = deps.openValue ?? defaultOpenValue;
   const doFetch = deps.fetchImpl ?? fetch;
@@ -286,7 +304,12 @@ export async function brokerHttpCall(
   journal(secret.id, 'ok', `${method} ${url.hostname} → ${response.status}`);
   // Only the status and the body go back: response headers could echo the
   // credential (a `Set-Cookie` derived from it, a debug reflection).
-  return { status: response.status, body: safeBody.slice(0, MAX_BODY), host: url.hostname };
+  const readable: Record<string, string> = {};
+  for (const name of BROKER_READABLE_HEADERS) {
+    const got = response.headers.get(name);
+    if (got !== null) readable[name] = scrub(got, value);
+  }
+  return { status: response.status, body: safeBody.slice(0, MAX_BODY), host: url.hostname, headers: readable };
 }
 
 /** What a git credential helper answers with. The password IS the value — see
