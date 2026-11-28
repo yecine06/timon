@@ -5,11 +5,12 @@
  *
  * Routes extracted verbatim from `index.ts` (step 1.4).
  */
-import express, { type Router } from 'express';
+import express, { type Response, type Router } from 'express';
 import { z } from 'zod';
 import { AgentConfig, isRunning, killAgent, listAgents } from '../../agent.js';
 import { backendIdForModel, catalogClaimsModel } from '../../backends/catalog.js';
 import { asBackendName } from '../../backends/index.js';
+import { mergeRequestOf, resolveMergeRequest, type MergeRequestInputT } from '../../merge-request.js';
 import { codeCloseRefusal, effectiveMergeSha, evaluateCodeDone, inspectGitBranch, mergeCloseRefusal, pullRequestCloseRefusal, shaInBase, taskRepo } from '../../code-gate.js';
 export { codeCloseRefusal, effectiveMergeSha, mergeCloseRefusal, pullRequestCloseRefusal } from '../../code-gate.js';
 import { config } from '../../config/load.js';
@@ -450,6 +451,24 @@ function parseSummary(raw: unknown): string | undefined {
   const text = parsed.data.trim();
   if (!text) return undefined;
   return text.length > SUMMARY_MAX ? `${text.slice(0, SUMMARY_MAX - 1).trimEnd()}…` : text;
+}
+
+/**
+ * Validates the optional `merge_request` of a write. Answers `undefined` when
+ * the body carries none, the reference to store, or sends the 400 itself.
+ */
+function mergeRequestToStore(
+  res: Response,
+  task: Parameters<typeof mergeRequestOf>[0],
+  input: MergeRequestInputT | undefined,
+): ReturnType<typeof mergeRequestOf> | undefined | 'refused' {
+  if (input === undefined) return undefined;
+  const out = resolveMergeRequest(input, mergeRequestOf(task));
+  if (!out.ok) {
+    res.status(400).json(apiError('merge_request_invalid', out.error, { detail: out.error }));
+    return 'refused';
+  }
+  return out.ref;
 }
 
 /**
@@ -1396,6 +1415,9 @@ export function registerRoutes(app: Router, deps: KanbanRouteDeps = {}): void {
         res.status(400).json(apiError('task_reason_required', 'reason is required to mark a task as failed'));
         return;
       }
+      const failedMr = mergeRequestToStore(res, task, body.merge_request);
+      if (failedMr === 'refused') return;
+      if (failedMr) dbApi.setTaskMergeRequest(taskId, failedMr);
       closeTask(taskId, task, 'BLOCKED', { blockedReason: reason, byPerson: isPersonAuth(req.auth) });
       res.json({ task: scope.getTask(taskId) });
       return;
@@ -1424,6 +1446,9 @@ export function registerRoutes(app: Router, deps: KanbanRouteDeps = {}): void {
     }
     const declaredSha = typeof body.merged_sha === 'string' ? body.merged_sha : null;
     if (rejectUnprovenClose(res, task, effectiveMergeSha(task, declaredSha, comment))) return;
+    const doneMr = mergeRequestToStore(res, task, body.merge_request);
+    if (doneMr === 'refused') return;
+    if (doneMr) dbApi.setTaskMergeRequest(taskId, doneMr);
     if (body.merged_sha !== undefined) {
       // Set BEFORE the status: the merge guard refuses DONE on a
       // type='merge' task without a sha, and the reverse order degrades the transition into BLOCKED.
@@ -1683,6 +1708,8 @@ export function registerRoutes(app: Router, deps: KanbanRouteDeps = {}): void {
       }
       type = body.type;
     }
+    const putMr = mergeRequestToStore(res, task, body.merge_request);
+    if (putMr === 'refused') return;
     const schedWarning = checkScheduledAtPlausibility(sched.value, Date.now());
     if (schedWarning) console.warn(`[tasks] ${schedWarning}`);
 
@@ -1699,6 +1726,7 @@ export function registerRoutes(app: Router, deps: KanbanRouteDeps = {}): void {
       // Written before the status: a task linked and closed in the same call must
       // already carry its idea when `task_done` fires.
       if (todo.value !== undefined) dbApi.setTaskTodoId(req.params.id, todo.value);
+      if (putMr) dbApi.setTaskMergeRequest(req.params.id, putMr);
       const nextStatus = normalizeTaskStatusInput(body.status);
       if (nextStatus && nextStatus !== task.status) {
         // Terminal status: exactly the same path as `POST /api/tasks/close`
