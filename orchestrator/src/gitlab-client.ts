@@ -11,9 +11,11 @@
  * or a provider message, and nothing about the token enters a mission's env
  * or argv: the call is made by the daemon, not by a process of a mission.
  *
- * Read-only on purpose at this step: there is no write method, so nothing in
- * this module can push, merge a request, change a CI variable or a project
- * setting. Writes arrive with the steps that need them, each narrowly.
+ * Writes are an allow-list of three gestures, checked on the path before any
+ * call: open a merge request, post a note on one, ask GitLab to rebase one.
+ * Nothing else can be sent, so this module cannot merge a request (`PUT
+ * .../merge` is refused by name and by the allow-list), push, change a CI
+ * variable or a project setting.
  */
 import { brokerHttpCallWithHeaders, BrokerDeniedError, type BrokerDeps } from './secrets/broker.js';
 import { dbApi } from './db.js';
@@ -22,7 +24,7 @@ import type { GitlabIntegration } from './project-integration.js';
 
 export type GitlabFailureCode =
   | 'identity_missing' | 'identity_unusable' | 'unauthorized' | 'forbidden' | 'not_found' | 'rate_limited'
-  | 'server_error' | 'transport' | 'unexpected_answer';
+  | 'server_error' | 'transport' | 'unexpected_answer' | 'write_refused';
 
 export class GitlabError extends Error {
   constructor(readonly code: GitlabFailureCode, message: string, readonly status: number | null = null) {
@@ -69,10 +71,22 @@ export interface GitlabClient {
   get(path: string): Promise<unknown>;
   /** GET a list below `/api/v4`, `per_page=100`, following `X-Next-Page`. */
   getAll(path: string): Promise<GitlabList>;
+  /** POST or PUT a JSON body on one of the allow-listed write paths; the answer parsed as JSON. */
+  send(method: 'POST' | 'PUT', path: string, body: Record<string, unknown>): Promise<unknown>;
   /** The project's metadata, `default_branch` included: how a target branch is
    *  read from GitLab instead of assumed. */
   project(): Promise<{ default_branch: string | null; path_with_namespace: string }>;
 }
+
+/**
+ * The only writes the client sends. A merge is not among them, on purpose:
+ * the merge of a request is a person's gesture on GitLab. The path is matched
+ * without its query string, and `encodeURIComponent` leaves no `/` in an id.
+ */
+const WRITE_PATHS: Record<'POST' | 'PUT', RegExp[]> = {
+  POST: [/^\/projects\/[^/]+\/merge_requests$/, /^\/projects\/[^/]+\/merge_requests\/[1-9]\d{0,9}\/notes$/],
+  PUT: [/^\/projects\/[^/]+\/merge_requests\/[1-9]\d{0,9}\/rebase$/],
+};
 
 /** `group/sub/project` as one path segment of the API (`group%2Fsub%2Fproject`). */
 export function encodeProjectPath(path: string): string {
@@ -120,17 +134,22 @@ function vaultSpecOf(identity: string): string | null {
 export function gitlabClient(setting: GitlabTarget, project: string | null, deps: GitlabClientDeps = {}): GitlabClient {
   const { specOf, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), ...brokerDeps } = deps;
   const identity = setting.secret_identity;
-  const getPage = async (path: string): Promise<{ body: unknown; next: string | null }> => {
+  const call = async (
+    method: 'GET' | 'POST' | 'PUT', path: string, payload?: Record<string, unknown>,
+  ): Promise<{ body: unknown; next: string | null }> => {
     if (!identity) throw new GitlabError('identity_missing', 'the project names no vault identity (secret_identity)');
     if (!path.startsWith('/')) throw new GitlabError('unexpected_answer', 'GitLab path must start with "/"');
     const endpoint = `/api/v4${path}`;
+    if (method !== 'GET' && !WRITE_PATHS[method].some((re) => re.test(path.split('?')[0] ?? ''))) {
+      throw new GitlabError('write_refused', `the client does not send ${method} on ${endpoint}`);
+    }
     const problem = gitlabIdentityProblem(setting, (specOf ?? vaultSpecOf)(identity));
     if (problem) throw new GitlabError('identity_unusable', problem);
     let out;
     for (let attempt = 0; ; attempt += 1) {
       try {
         out = await brokerHttpCallWithHeaders(
-          { identity, method: 'GET', host: setting.host, path: endpoint, headers: { accept: 'application/json' } },
+          { identity, method, host: setting.host, path: endpoint, headers: { accept: 'application/json' }, ...(payload ? { body: payload } : {}) },
           { project }, brokerDeps,
         );
       } catch (err) {
@@ -150,7 +169,10 @@ export function gitlabClient(setting: GitlabTarget, project: string | null, deps
     const next = out.headers['x-next-page'];
     return { body, next: next !== undefined && /^[1-9]\d{0,5}$/.test(next) ? next : null };
   };
+  const getPage = (path: string) => call('GET', path);
   const get = async (path: string): Promise<unknown> => (await getPage(path)).body;
+  const send = async (method: 'POST' | 'PUT', path: string, body: Record<string, unknown>): Promise<unknown> =>
+    (await call(method, path, body)).body;
   const getAll = async (path: string): Promise<GitlabList> => {
     const sep = path.includes('?') ? '&' : '?';
     const items: unknown[] = [];
@@ -167,6 +189,7 @@ export function gitlabClient(setting: GitlabTarget, project: string | null, deps
     host: setting.host,
     get,
     getAll,
+    send,
     async project() {
       if (!setting.project_path) throw new GitlabError('identity_missing', 'the project names no GitLab project path (project_path)');
       const body = await get(`/projects/${encodeProjectPath(setting.project_path)}`);
