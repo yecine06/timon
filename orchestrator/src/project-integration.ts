@@ -100,9 +100,9 @@ const GitlabProjectPath = z.string().trim().max(255).superRefine((value, ctx) =>
 });
 
 // A reference to a vault identity, never its value.
-const SecretIdentityName = z.string().trim().regex(SECRET_NAME_RE, 'secret_identity is the NAME of a vault identity, like GITLAB_API_TOKEN');
+const SecretIdentityName = z.string().trim().regex(SECRET_NAME_RE, 'secret_identity is the NAME of a vault identity, like GITLAB_TOKEN');
 
-// A GitLab branch is named after its ticket (`SELP-1234_short-description`):
+// A GitLab branch is named after its ticket (`ABC-123_short-description`):
 // the prefix may be empty, so nothing forced in front of it breaks that format.
 const GitlabBranchPrefix = z.union([z.literal(''), BranchPrefix]);
 

@@ -35,7 +35,7 @@ import {
 import { projectOfTask, registeredProjects, resolveBrowserProject, taskIdOfSource } from './browser-project.js';
 import { noteToolCalls, noteToolResults, type WriteScope } from './cross-project-writes.js';
 import {
-  forgeContextOf, forgeForcedSkills, forgePreambleSection, forgeSkillContent, forgeProjectSlug, isForeignForgeSkill, type ForgeContext,
+  forgeContextOf, forgePreambleSection, forgeSkillContent, forgeProjectSlug, isForeignForgeSkill, type ForgeContext,
 } from './forge-prompt.js';
 import { dropAgentMemory, holdAgentMemory, restoreAgentMemory } from './agent-memory-trash.js';
 import { listProjects, readRoles, writeRoles, readProjectMemory } from './projects.js';
@@ -1287,7 +1287,7 @@ export function resolveSpawnSkills(
     project: cfg.project ?? projectFromCwd(cfg.cwd),
     role: cfg.role ?? null,
     draft,
-  }, forgeForcedSkills(forcedSkills, forge)).filter((s) => !isForeignForgeSkill(s.id, forge));
+  }, forcedSkills).filter((s) => !isForeignForgeSkill(s.id, forge));
 }
 
 /** What one skill shows in the prompt: its body (`import`) or its catalogue line (`include`). */

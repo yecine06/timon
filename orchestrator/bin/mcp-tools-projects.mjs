@@ -72,7 +72,7 @@ export const tools = [
         forge: { type: 'string', enum: ['github', 'gitlab'], description: 'Forge of THIS project (github or gitlab); there is no global forge. Moving to gitlab needs `target`, `host`.' },
         host: { type: 'string', description: 'GitLab host, a bare name like gitlab.example.com (https is implied; no credentials, port or path).' },
         project_path: { type: ['string', 'null'], description: 'GitLab project path, group/subgroup/project.' },
-        secret_identity: { type: ['string', 'null'], description: 'NAME of the vault identity holding the GitLab token (like GITLAB_API_TOKEN), never its value.' },
+        secret_identity: { type: ['string', 'null'], description: 'NAME of the vault identity holding the GitLab token (like GITLAB_TOKEN), never its value.' },
         account: { type: ['string', 'null'], description: 'GitHub login gh must sign in as.' },
         gh_config_dir: { type: ['string', 'null'], description: 'Absolute GH_CONFIG_DIR for this project.' },
         branch_prefix: { type: 'string', description: 'Prefix of integration branches, like feat/ or sec/.' },

@@ -3,7 +3,7 @@
  *
  * The token never reaches this module. It lives in the Timon vault under the
  * identity the project's setting names (`secret_identity`, like
- * `GITLAB_API_TOKEN`), and every call goes through the vault's broker, which
+ * `GITLAB_TOKEN`), and every call goes through the vault's broker, which
  * opens the value at the last moment, puts it in the `PRIVATE-TOKEN` header,
  * sends it to the project's host only (the identity's own host allow-list and
  * the setting's host must both agree) and scrubs it from whatever comes back.

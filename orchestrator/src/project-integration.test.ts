@@ -148,14 +148,14 @@ test('a meta edit leaves the setting alone', () => {
 // GitLab and GitHub side by side: the forge is the project's own.
 
 const gitlabBody = {
-  forge: 'gitlab', host: 'gitlab.selp.fr', target: 'develop', secret_identity: 'GITLAB_API_TOKEN', project_path: 'it/infra/app', mode: 'pr',
+  forge: 'gitlab', host: 'gitlab.example.com', target: 'develop', secret_identity: 'GITLAB_TOKEN', project_path: 'group/app', mode: 'pr',
 };
 
 test('a GitLab setting keeps a vault reference, a bare host and the target named by the person', () => {
-  const slug = project('gitlab-selp');
+  const slug = project('gitlab-example');
   const written = updateProjectIntegration(slug, gitlabBody, { home });
   assert.equal(written.forge, 'gitlab');
-  assert.equal(written.forge === 'gitlab' && written.host, 'gitlab.selp.fr');
+  assert.equal(written.forge === 'gitlab' && written.host, 'gitlab.example.com');
   assert.equal(written.target, 'develop');
   assert.equal(written.branch_prefix, '');
   assert.equal(written.account, null);
@@ -167,7 +167,7 @@ test('GitLab has no silent target and refuses a host that is not a bare https na
   const slug = project('gitlab-strict');
   const { target: _t, ...noTarget } = gitlabBody;
   assert.throws(() => updateProjectIntegration(slug, noTarget, { home }), /target is required/);
-  for (const host of ['http://gitlab.selp.fr', 'https://user:tok@gitlab.selp.fr', 'https://gitlab.selp.fr/group', 'gitlab.selp.fr:8443', 'gitlab.selp.fr/x', 'localhost', 'a b.example.com']) {
+  for (const host of ['http://gitlab.example.com', 'https://user:tok@gitlab.example.com', 'https://gitlab.example.com/group', 'gitlab.example.com:8443', 'gitlab.example.com/x', 'localhost', 'a b.example.com']) {
     assert.throws(() => updateProjectIntegration(slug, { ...gitlabBody, host }, { home }), ProjectIntegrationError, host);
   }
   for (const secret_identity of ['glpat-realtokenvalue', 'lower_case', '']) {
@@ -197,7 +197,7 @@ test('the forge is detected from remote_url on a row that has none, and defaults
   const base = { mode: 'local', remote: 'origin', target: 'main', account: null, gh_config_dir: null, branch_prefix: 'feat/' };
   assert.equal(read({ ...base }).integration.forge, 'github');
   assert.equal(read({ ...base, remote_url: 'git@github.com:acme/app.git' }).integration.forge, 'github');
-  assert.equal(read({ ...base, remote_url: 'https://gitlab.selp.fr/it/app.git' }).invalid !== undefined, true);
+  assert.equal(read({ ...base, remote_url: 'https://gitlab.example.com/group/app.git' }).invalid !== undefined, true);
 });
 
 test('settings stored by an earlier version read unchanged, GitHub stays GitHub', () => {
@@ -228,7 +228,7 @@ test('two projects, one per forge, are configured at once without touching each 
   assert.equal(a.branch_prefix, 'feat/');
   assert.equal(b.forge, 'gitlab');
   assert.equal(b.target, 'main-gitlab');
-  assert.equal(b.forge === 'gitlab' && b.secret_identity, 'GITLAB_API_TOKEN');
+  assert.equal(b.forge === 'gitlab' && b.secret_identity, 'GITLAB_TOKEN');
   clearProjectIntegration(gl);
   assert.equal(readProjectIntegration(gh).integration.account, 'ai-bot');
 });
@@ -236,7 +236,7 @@ test('two projects, one per forge, are configured at once without touching each 
 test('moving a project between forges drops the other forge\'s fields', () => {
   const slug = project('moving');
   updateProjectIntegration(slug, { account: 'ai-bot' }, { home });
-  const moved = updateProjectIntegration(slug, { forge: 'gitlab', host: 'gitlab.selp.fr', target: 'develop' }, { home });
+  const moved = updateProjectIntegration(slug, { forge: 'gitlab', host: 'gitlab.example.com', target: 'develop' }, { home });
   assert.equal(moved.account, null);
   const back = updateProjectIntegration(slug, { forge: 'github' }, { home });
   assert.equal(back.forge, 'github');

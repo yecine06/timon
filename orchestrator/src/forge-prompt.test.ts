@@ -23,10 +23,7 @@ const { forgeSkillContent, forgeContextOf } = await import('./forge-prompt.js');
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'timon-forge-prompt-')));
 
-upsertSkill('selp-dev-workflow', '---\nname: selp-dev-workflow\ndescription: ticket flow\n---\nMARKER-DEV-WORKFLOW\n');
-upsertSkill('selp-gitlab-mr', '---\nname: selp-gitlab-mr\ndescription: mr flow\n---\nMARKER-GITLAB-MR\n');
-// A role attachment reaches every project: the forge, not the attachment, decides.
-putSkillAttachment({ scope: 'global', target: '', skill: 'selp-gitlab-mr', mode: 'import', exclude: false });
+upsertSkill('team-flow', '---\nname: team-flow\ndescription: a flow of one team\n---\nMARKER-TEAM-FLOW\n');
 
 function project(slug: string): string {
   dbApi.upsertProject(slug, { cwd: join(home, slug) });
@@ -34,8 +31,8 @@ function project(slug: string): string {
 }
 const gitlab = project('forge-gitlab');
 updateProjectIntegration(gitlab, {
-  forge: 'gitlab', host: 'gitlab.selp.fr', target: 'main', secret_identity: 'GITLAB_API_TOKEN',
-  project_path: 'it/infra/app', mode: 'pr',
+  forge: 'gitlab', host: 'gitlab.example.com', target: 'main', secret_identity: 'GITLAB_TOKEN',
+  project_path: 'group/app', mode: 'pr',
 }, { home });
 const github = project('forge-github');
 updateProjectIntegration(github, { target: 'develop' }, { home });
@@ -64,23 +61,26 @@ test('the same agent gets a GitLab preamble on a GitLab project and a GitHub one
   assert.match(lab.preamble, /merge request/);
   assert.match(lab.preamble, /Target branch\*\*: `main`/);
   assert.match(lab.preamble, /timon_http_call/);
-  assert.match(lab.preamble, /GITLAB_API_TOKEN/);
-  assert.match(lab.preamble, /never push to `develop`/);
+  assert.match(lab.preamble, /GITLAB_TOKEN/);
+  assert.match(lab.preamble, /never push to a branch GitLab\s+protects/);
+  assert.match(lab.preamble, /when you cannot\s+read them, do not push/);
+  const section = lab.preamble.slice(lab.preamble.indexOf('## Forge of this project: GitLab'));
+  assert.doesNotMatch(section.slice(0, section.indexOf('Untrusted text')), /develop|master|production|release|ticket/i, 'no fixed branch name, no ticket rule');
   assert.match(lab.preamble, /never merge an MR/);
   assert.match(lab.preamble, /pipeline of the MR's head/);
   assert.doesNotMatch(lab.preamble, /pull request|\bPR\b|--landing pr|timon pr /i, 'no GitHub flow on a GitLab project');
 
   assert.match(hub.preamble, /pull request/);
   assert.match(hub.preamble, /--landing pr/);
-  assert.doesNotMatch(hub.preamble, /GitLab|merge request|selp|GITLAB|\/api\/v4|timon_http_call/i, 'no GitLab guidance on a GitHub project');
+  assert.doesNotMatch(hub.preamble, /GitLab|merge request|GITLAB|\/api\/v4|timon_http_call/i, 'no GitLab guidance on a GitHub project');
 });
 
-test('the GitLab project is handed the two flow skills; a GitHub project never is, even attached', () => {
-  const lab = promptFor(gitlab).skills;
-  assert.match(lab, /MARKER-DEV-WORKFLOW/);
-  assert.match(lab, /MARKER-GITLAB-MR/);
-  const hub = promptFor(github).skills;
-  assert.doesNotMatch(hub, /MARKER-DEV-WORKFLOW|MARKER-GITLAB-MR|selp-/);
+test('no skill is forced by the forge: only the attachments decide', () => {
+  assert.doesNotMatch(promptFor(gitlab).skills, /MARKER-TEAM-FLOW/);
+  assert.doesNotMatch(promptFor(github).skills, /MARKER-TEAM-FLOW/);
+  putSkillAttachment({ scope: 'project', target: gitlab, skill: 'team-flow', mode: 'import', exclude: false });
+  assert.match(promptFor(gitlab).skills, /MARKER-TEAM-FLOW/);
+  assert.doesNotMatch(promptFor(github).skills, /MARKER-TEAM-FLOW/);
 });
 
 test('two projects of different forges stay independent, in any order', () => {
@@ -97,7 +97,7 @@ test('a project with no setting keeps the GitHub preamble, and an agent with no 
   assert.equal(none.preamble, promptFor(github).preamble);
   assert.match(none.preamble, /pull request/);
   assert.doesNotMatch(none.preamble, /GitLab/);
-  assert.doesNotMatch(none.skills, /selp-/);
+  assert.doesNotMatch(none.skills, /MARKER-TEAM-FLOW/);
   const free = promptFor(null);
   assert.doesNotMatch(free.preamble, /GitLab/);
   assert.match(free.preamble, /pull request/);
@@ -144,6 +144,6 @@ test('the same agent gets different timon-task and timon-worktree on a GitLab an
   assert.match(hub, /Projects that land through a pull request/);
   assert.match(hub, /--landing pr/);
   assert.match(hub, /MARKER-GH-PUBLISH/);
-  assert.doesNotMatch(hub, /selp-dev-workflow|merge request/);
+  assert.doesNotMatch(hub, /merge request/);
   assert.equal(promptFor(unset).skills, hub);
 });

@@ -13,14 +13,14 @@ const OLD = 'b'.repeat(40);
 const MERGED = 'c'.repeat(40);
 const SQUASH = 'd'.repeat(40);
 
-const setting = { host: 'gitlab.selp.fr', secret_identity: 'GITLAB_READ', project_path: 'it/infra/app' };
+const setting = { host: 'gitlab.example.com', secret_identity: 'GITLAB_READ', project_path: 'group/app' };
 let granted = false;
 function grant(): void {
   if (granted) return;
   granted = true;
   const secret = dbApi.createSecret({
     name: 'GITLAB_READ', value_enc: 'enc:1:iv:tag:GITLAB_READ', mode: 'broker',
-    broker_spec: JSON.stringify({ type: 'http', hosts: ['gitlab.selp.fr'], inject: { kind: 'header', name: 'PRIVATE-TOKEN', template: '{{value}}' } }),
+    broker_spec: JSON.stringify({ type: 'http', hosts: ['gitlab.example.com'], inject: { kind: 'header', name: 'PRIVATE-TOKEN', template: '{{value}}' } }),
   });
   dbApi.addSecretGrant(secret.id, 'global', null);
 }
@@ -43,16 +43,16 @@ function gitlab(routes: Record<string, Route>) {
   return { client, reader: gitlabReader(client, setting.project_path), calls, waits };
 }
 
-const P = '/projects/it%2Finfra%2Fapp';
+const P = '/projects/group%2Fapp';
 const mr = (extra: Record<string, unknown> = {}) => ({
   iid: 7, state: 'opened', title: 'Fix', description: 'body', sha: HEAD, draft: false, labels: ['bug'],
-  detailed_merge_status: 'mergeable', head_pipeline: { id: 9, status: 'success', sha: HEAD, web_url: 'https://gitlab.selp.fr/it/infra/app/-/pipelines/9' },
+  detailed_merge_status: 'mergeable', head_pipeline: { id: 9, status: 'success', sha: HEAD, web_url: 'https://gitlab.example.com/group/app/-/pipelines/9' },
   ...extra,
 });
 
 test('the repository carries the target branch and the protected branches, the path encoded with %2F', async () => {
   const g = gitlab({
-    [P]: { path_with_namespace: 'it/infra/app', default_branch: 'develop' },
+    [P]: { path_with_namespace: 'group/app', default_branch: 'develop' },
     [`${P}/protected_branches`]: [{ name: 'develop', allow_force_push: false }, { name: 'production', allow_force_push: false }],
   });
   const out = await g.reader.repository();
@@ -60,7 +60,7 @@ test('the repository carries the target branch and the protected branches, the p
   assert.equal(out.repository.defaultBranch, 'develop');
   assert.deepEqual(out.repository.protectedBranches.map((b) => b.name), ['develop', 'production']);
   assert.ok(g.calls.every((c) => c.method === 'GET'));
-  assert.ok(g.calls[0]?.url.includes('it%2Finfra%2Fapp'));
+  assert.ok(g.calls[0]?.url.includes('group%2Fapp'));
 });
 
 test('merge request state: opened, closed, locked, merged with merge or squash commit', async () => {
@@ -103,17 +103,17 @@ test('job statuses: skipped and manual never ran, canceled is not a success, an 
 });
 
 const jobs = [
-  { name: 'test', status: 'failed', allow_failure: false, web_url: 'https://gitlab.selp.fr/j/1' },
-  { name: 'lint', status: 'success', allow_failure: false, web_url: 'https://gitlab.selp.fr/j/2' },
-  { name: 'deploy', status: 'manual', allow_failure: true, web_url: 'https://gitlab.selp.fr/j/3' },
+  { name: 'test', status: 'failed', allow_failure: false, web_url: 'https://gitlab.example.com/j/1' },
+  { name: 'lint', status: 'success', allow_failure: false, web_url: 'https://gitlab.example.com/j/2' },
+  { name: 'deploy', status: 'manual', allow_failure: true, web_url: 'https://gitlab.example.com/j/3' },
 ];
 
 test('checks read the head pipeline and its jobs; manual jobs are only read; a failed pipeline lists the faulty jobs', async () => {
   const g = gitlab({
-    [`${P}/merge_requests/7`]: mr({ head_pipeline: { id: 9, status: 'failed', sha: HEAD, web_url: 'https://gitlab.selp.fr/p/9' }, detailed_merge_status: 'ci_must_pass' }),
+    [`${P}/merge_requests/7`]: mr({ head_pipeline: { id: 9, status: 'failed', sha: HEAD, web_url: 'https://gitlab.example.com/p/9' }, detailed_merge_status: 'ci_must_pass' }),
     [`${P}/pipelines/9/jobs`]: jobs,
     [`${P}/merge_requests/7/approvals`]: { approved: false, approvals_left: 1 },
-    [`${P}/merge_requests/7/closes_issues`]: [{ iid: 12, web_url: 'https://gitlab.selp.fr/it/infra/app/-/issues/12', references: { full: 'it/infra/app#12' } }],
+    [`${P}/merge_requests/7/closes_issues`]: [{ iid: 12, web_url: 'https://gitlab.example.com/group/app/-/issues/12', references: { full: 'group/app#12' } }],
   });
   const out = await g.reader.checks(7);
   assert.ok(out.ok);
@@ -123,7 +123,7 @@ test('checks read the head pipeline and its jobs; manual jobs are only read; a f
   assert.deepEqual(view.checks.map((c) => [c.name, c.status]), [['test', 'fail'], ['lint', 'pass'], ['deploy', 'skipped']]);
   assert.equal(view.review, 'review_required');
   assert.equal(view.mergeStateStatus, 'blocked');
-  assert.deepEqual(view.closingIssues, [{ repo: 'it/infra/app', number: 12, url: 'https://gitlab.selp.fr/it/infra/app/-/issues/12' }]);
+  assert.deepEqual(view.closingIssues, [{ repo: 'group/app', number: 12, url: 'https://gitlab.example.com/group/app/-/issues/12' }]);
   assert.ok(g.calls.every((c) => c.method === 'GET'));
   const verdict = pipelineVerdict(view);
   assert.equal(verdict?.code, 'pipeline_failed');
@@ -186,7 +186,7 @@ test('threads: unresolved resolvable discussions only, system notes ignored', as
   assert.equal(out.unresolved, 1);
   assert.deepEqual(out.threads[0], {
     path: 'src/a.ts', line: 4, outdated: false, author: 'ana', body: 'fix this',
-    url: 'https://gitlab.selp.fr/it/infra/app/-/merge_requests/7#note_11', comments: 2,
+    url: 'https://gitlab.example.com/group/app/-/merge_requests/7#note_11', comments: 2,
   });
 });
 
@@ -213,7 +213,7 @@ test('lists are read with per_page=100 and X-Next-Page until it is empty', async
       const page = pages[url.searchParams.get('page') ?? ''];
       return new Response(JSON.stringify(page?.items ?? []), { status: 200, headers: { 'x-next-page': page?.next ?? '' } });
     },
-    [P]: { path_with_namespace: 'it/infra/app', default_branch: 'main' },
+    [P]: { path_with_namespace: 'group/app', default_branch: 'main' },
   });
   const out = await g.reader.repository();
   assert.ok(out.ok);
@@ -273,10 +273,10 @@ test('typed failures: 401, 403, 404, 429, vault identity missing, each worded wi
 
 test('the adapter of a GitLab project carries the reader and the writer; the client has one write method, behind an allow-list', () => {
   const gitlabSetting = parseStoredIntegration(JSON.stringify({
-    mode: 'pr', remote: 'origin', target: 'develop', forge: 'gitlab', host: 'gitlab.selp.fr',
-    project_path: 'it/infra/app', secret_identity: 'GITLAB_READ', branch_prefix: '',
+    mode: 'pr', remote: 'origin', target: 'develop', forge: 'gitlab', host: 'gitlab.example.com',
+    project_path: 'group/app', secret_identity: 'GITLAB_READ', branch_prefix: '',
   })).integration;
-  const adapter = forgeAdapterFor(gitlabSetting, 'selp-app');
+  const adapter = forgeAdapterFor(gitlabSetting, 'app');
   assert.equal(adapter.forge, 'gitlab');
   assert.equal(adapter.forge === 'gitlab' && typeof adapter.reader.checks, 'function');
   assert.equal(adapter.forge === 'gitlab' && typeof adapter.writer.openMergeRequest, 'function');

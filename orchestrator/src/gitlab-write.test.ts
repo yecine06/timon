@@ -10,8 +10,8 @@ import { canonicalForgeCode } from './host/forge-provider.js';
 import type { GitTransport } from './host/forge.js';
 
 const VALUE = 'glpat-a_long_enough_token_value';
-const setting = { host: 'gitlab.selp.fr', secret_identity: 'GITLAB_WRITE', project_path: 'it/infra/app' };
-const P = '/projects/it%2Finfra%2Fapp';
+const setting = { host: 'gitlab.example.com', secret_identity: 'GITLAB_WRITE', project_path: 'group/app' };
+const P = '/projects/group%2Fapp';
 
 let granted = false;
 function grant(): void {
@@ -19,7 +19,7 @@ function grant(): void {
   granted = true;
   const secret = dbApi.createSecret({
     name: 'GITLAB_WRITE', value_enc: 'enc:1:iv:tag:GITLAB_WRITE', mode: 'broker',
-    broker_spec: JSON.stringify({ type: 'http', hosts: ['gitlab.selp.fr'], inject: { kind: 'header', name: 'PRIVATE-TOKEN', template: '{{value}}' } }),
+    broker_spec: JSON.stringify({ type: 'http', hosts: ['gitlab.example.com'], inject: { kind: 'header', name: 'PRIVATE-TOKEN', template: '{{value}}' } }),
   });
   dbApi.addSecretGrant(secret.id, 'global', null);
 }
@@ -50,7 +50,7 @@ function gitlab(routes: Record<string, Handler>) {
 }
 
 const repoRoutes = (protectedNames: string[], def = 'develop'): Record<string, Handler> => ({
-  [`GET ${P}`]: { id: 42, path_with_namespace: 'it/infra/app', default_branch: def },
+  [`GET ${P}`]: { id: 42, path_with_namespace: 'group/app', default_branch: def },
   [`GET ${P}/protected_branches`]: protectedNames.map((name) => ({ name, allow_force_push: false })),
 });
 
@@ -68,7 +68,7 @@ test('no operation merges: the writer has no merge method, the client refuses PU
   const g = gitlab({
     ...repoRoutes([]),
     [`GET ${P}/merge_requests`]: [],
-    [`POST ${P}/merge_requests`]: { iid: 3, web_url: 'https://gitlab.selp.fr/it/infra/app/-/merge_requests/3' },
+    [`POST ${P}/merge_requests`]: { iid: 3, web_url: 'https://gitlab.example.com/group/app/-/merge_requests/3' },
     [`GET ${P}/merge_requests/3/notes`]: [],
     [`POST ${P}/merge_requests/3/notes`]: { id: 11 },
     [`GET ${P}/merge_requests/3`]: { source_branch: 'feat/x', source_project_id: 42, target_project_id: 42 },
@@ -95,11 +95,11 @@ test('no operation merges: the writer has no merge method, the client refuses PU
 
 test('opening a merge request is idempotent: an open one for the same branches is returned and nothing is posted', async () => {
   const g = gitlab({
-    [`GET ${P}/merge_requests`]: [{ iid: 8, source_project_id: 42, web_url: 'https://gitlab.selp.fr/it/infra/app/-/merge_requests/8' }],
+    [`GET ${P}/merge_requests`]: [{ iid: 8, source_project_id: 42, web_url: 'https://gitlab.example.com/group/app/-/merge_requests/8' }],
   });
   const out = await g.writer.openMergeRequest({ sourceBranch: 'feat/x', targetBranch: 'develop', title: 'Fix', description: 'd' });
   assert.ok(out.ok);
-  assert.deepEqual(out.mergeRequest, { iid: 8, url: 'https://gitlab.selp.fr/it/infra/app/-/merge_requests/8', existing: true });
+  assert.deepEqual(out.mergeRequest, { iid: 8, url: 'https://gitlab.example.com/group/app/-/merge_requests/8', existing: true });
   assert.ok(g.calls.every((c) => c.method === 'GET'));
   assert.match(g.calls[0]?.query ?? '', /source_branch=feat%2Fx/);
   assert.match(g.calls[0]?.query ?? '', /state=opened/);
@@ -108,7 +108,7 @@ test('opening a merge request is idempotent: an open one for the same branches i
 test('a new merge request is created with the title, description and draft prefix; control characters are stripped', async () => {
   const g = gitlab({
     [`GET ${P}/merge_requests`]: [],
-    [`POST ${P}/merge_requests`]: { iid: 9, web_url: 'https://gitlab.selp.fr/it/infra/app/-/merge_requests/9' },
+    [`POST ${P}/merge_requests`]: { iid: 9, web_url: 'https://gitlab.example.com/group/app/-/merge_requests/9' },
   });
   const out = await g.writer.openMergeRequest({ sourceBranch: 'feat/x', targetBranch: 'develop', title: 'Fix\u0007 it', description: 'why\u0000', draft: true });
   assert.ok(out.ok);
@@ -131,9 +131,9 @@ test('a 409 from a request opened meanwhile returns that request instead of fail
 
 test('a fork opens the request from the fork project into this one, with collaboration allowed; another fork\'s request is not reused', async () => {
   const g = gitlab({
-    [`GET ${P}`]: { id: 42, path_with_namespace: 'it/infra/app' },
+    [`GET ${P}`]: { id: 42, path_with_namespace: 'group/app' },
     [`GET ${P}/merge_requests`]: [{ iid: 2, source_project_id: 99 }],
-    'POST /projects/77/merge_requests': { iid: 12, web_url: 'https://gitlab.selp.fr/it/infra/app/-/merge_requests/12' },
+    'POST /projects/77/merge_requests': { iid: 12, web_url: 'https://gitlab.example.com/group/app/-/merge_requests/12' },
   });
   const out = await g.writer.openMergeRequest({ sourceBranch: 'feat/x', targetBranch: 'develop', title: 'Fix', description: '', fork: { sourceProjectId: 77 } });
   assert.ok(out.ok);
@@ -182,12 +182,12 @@ test('a push is refused on a protected branch, a wildcard-protected one and the 
   const g = gitlab(repoRoutes(['production', 'release/*']));
   const t = transport();
   for (const branch of ['production', 'release/2.0', 'develop']) {
-    const out = await g.writer.pushBranch(branch, t, 'git@gitlab.selp.fr:it/infra/app.git');
+    const out = await g.writer.pushBranch(branch, t, 'git@gitlab.example.com:group/app.git');
     assert.equal(out.ok, false, branch);
     assert.equal(out.ok ? '' : out.code, 'protected_branch', branch);
   }
   assert.deepEqual(t.pushed, []);
-  assert.deepEqual(await g.writer.pushBranch('feat/x', t, 'git@gitlab.selp.fr:it/infra/app.git'), { ok: true });
+  assert.deepEqual(await g.writer.pushBranch('feat/x', t, 'git@gitlab.example.com:group/app.git'), { ok: true });
   assert.deepEqual(t.pushed, ['feat/x']);
   assert.equal((await g.writer.pushBranch('--force', t, 'u')).ok, false);
   assert.equal((await g.writer.pushBranch('a..b', t, 'u')).ok, false);
@@ -196,7 +196,7 @@ test('a push is refused on a protected branch, a wildcard-protected one and the 
 test('FAIL CLOSED: protected branches unreadable (403, 404) or cut at the page bound means no push, with an explicit reason', async () => {
   for (const status of [403, 404, 500]) {
     const g = gitlab({
-      [`GET ${P}`]: { id: 42, path_with_namespace: 'it/infra/app', default_branch: 'develop' },
+      [`GET ${P}`]: { id: 42, path_with_namespace: 'group/app', default_branch: 'develop' },
       [`GET ${P}/protected_branches`]: () => new Response('{}', { status }),
     });
     const t = transport();
@@ -212,7 +212,7 @@ test('FAIL CLOSED: protected branches unreadable (403, 404) or cut at the page b
   }
   // Every page says there is a next one: the list is cut, so "not in it" proves nothing.
   const cut = gitlab({
-    [`GET ${P}`]: { id: 42, path_with_namespace: 'it/infra/app', default_branch: 'develop' },
+    [`GET ${P}`]: { id: 42, path_with_namespace: 'group/app', default_branch: 'develop' },
     [`GET ${P}/protected_branches`]: () => new Response('[{"name":"x"}]', { status: 200, headers: { 'x-next-page': '2' } }),
   });
   const t = transport();
