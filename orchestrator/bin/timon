@@ -925,12 +925,14 @@ Tasks (Kanban backlog):
                    [--extra-skills s1,s2] [--extra-mcp mcp1,mcp2]
                    [--allow "Bash(timon:*),Read(/tmp/*)"]
   timon task done <id> [--comment TEXT | --comment-file PATH | --comment-stdin] [--merged-sha SHA] [--summary TEXT]
-  timon task block <id> --reason TEXT [--mr-url URL]
+  timon task block <id> --reason TEXT [--awaiting-user] [--mr-url URL]
+                                               --awaiting-user: the task waits only for a person (the board shows "Waiting for you")
   timon task mark-as-done [id] --comment TEXT|--comment-file PATH|--comment-stdin [--verdict pass|changes_requested] [--merged-sha SHA] [--summary TEXT]
                                                closes THE current mission's task (no id to copy)
   timon task mark-merged <id> --sha SHA [--comment TEXT]
                                                branch merged outside Timon: records its merge commit
-  timon task mark-as-failed [id] --reason TEXT closes it as BLOCKED
+  timon task mark-as-failed [id] --reason TEXT [--awaiting-user]
+                                               closes it as BLOCKED (--awaiting-user: waits only for a person)
   (done, block, mark-as-done, mark-as-failed, update: --mr-url URL [--mr-state open|merged|closed] [--mr-pipeline LABEL]
    records the pull / merge request you opened; the board shows it as a chip)
   timon task attach <id> --series ID|current   attaches the task's chain (root, reviews, merge, doc)
@@ -1312,6 +1314,14 @@ function takeFlag(argv, name) {
     if (a.startsWith('--' + name + '=')) return argv.splice(i, 1)[0].slice(name.length + 3);
   }
   return undefined;
+}
+
+/** A bare `--name` switch, removed from argv; true when present. */
+function takeBoolFlag(argv, name) {
+  const i = argv.indexOf('--' + name);
+  if (i === -1) return false;
+  argv.splice(i, 1);
+  return true;
 }
 
 async function readContent(argv, label) {
@@ -2382,24 +2392,27 @@ async function cmdTaskMarkAsDone(argv) {
 
 async function cmdTaskMarkAsFailed(argv) {
   const id = argv[0] && !argv[0].startsWith('--') ? argv.shift() : undefined;
+  const awaitingUser = takeBoolFlag(argv, 'awaiting-user');
   const reason = takeFlag(argv, 'reason');
   const mergeRequest = takeMergeRequest(argv);
-  if (!reason) { process.stderr.write('usage: timon task mark-as-failed [id] --reason TEXT [--mr-url URL [--mr-state STATE] [--mr-pipeline LABEL]]\n'); process.exit(64); }
+  if (!reason) { process.stderr.write('usage: timon task mark-as-failed [id] --reason TEXT [--awaiting-user] [--mr-url URL [--mr-state STATE] [--mr-pipeline LABEL]]\n'); process.exit(64); }
   const body = { outcome: 'failed', reason };
+  if (awaitingUser) body.awaiting_user = true;
   if (mergeRequest) body.merge_request = mergeRequest;
   if (id) body.id = id;
   const j = await http('POST', '/api/tasks/close', body);
-  process.stdout.write(`task ${j.task.id} → BLOCKED (${reason})\n`);
+  process.stdout.write(`task ${j.task.id} → ${awaitingUser ? 'BLOCKED, awaiting the user' : 'BLOCKED'} (${reason})\n`);
 }
 
 async function cmdTaskBlock(argv) {
   const id = argv[0];
-  if (!id) { process.stderr.write('usage: timon task block <id> --reason ...\n'); process.exit(64); }
+  if (!id) { process.stderr.write('usage: timon task block <id> --reason ... [--awaiting-user]\n'); process.exit(64); }
+  const awaitingUser = takeBoolFlag(argv, 'awaiting-user');
   const reason = takeFlag(argv, 'reason');
   if (!reason) { process.stderr.write('timon task block: --reason is required\n'); process.exit(64); }
   const mergeRequest = takeMergeRequest(argv);
-  await http('PUT', `/api/tasks/${id}`, { status: 'BLOCKED', blocked_reason: reason, ...(mergeRequest ? { merge_request: mergeRequest } : {}) });
-  process.stdout.write(`task ${id} → BLOCKED (${reason})\n`);
+  await http('PUT', `/api/tasks/${id}`, { status: 'BLOCKED', blocked_reason: reason, ...(awaitingUser ? { awaiting_user: true } : {}), ...(mergeRequest ? { merge_request: mergeRequest } : {}) });
+  process.stdout.write(`task ${id} → ${awaitingUser ? 'BLOCKED, awaiting the user' : 'BLOCKED'} (${reason})\n`);
 }
 
 async function cmdTaskUpdate(argv) {

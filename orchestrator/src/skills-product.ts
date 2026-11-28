@@ -470,6 +470,19 @@ The MCP tools \`kanban_update\`, \`kanban_mark_as_done\` and
 (\`{ url, state?, pipeline? }\`). Only the URL is required: the forge and the
 number come from it. \`timon pr open\` records it by itself.
 
+**Waiting only for a person is not a failure.** When the single thing missing
+is an action of the user (a merge request or pull request to merge, a
+validation, a decision), add \`--awaiting-user\` and say in the reason exactly
+what they must do. The board then shows an amber "Waiting for you" badge
+instead of a red "Blocked", and the user can filter on it. The task stays
+BLOCKED, so the dispatcher never restarts it. A real obstacle (a conflict, a
+failing check, a missing dependency) stays a plain block.
+\`\`\`bash
+timon task block <TASK_ID> --awaiting-user --reason "Merge request !42 is ready: merge it, then reopen this task"
+\`\`\`
+The MCP tool \`kanban_mark_as_failed\` takes the same switch as
+\`awaiting_user: true\`.
+
 ## Updating metadata
 \`\`\`bash
 timon task update <TASK_ID> --priority 5 --title "New title"
