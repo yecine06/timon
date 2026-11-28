@@ -112,6 +112,23 @@ Name the job by its series, or by the conversation that planned it (`current` fr
 
 Once the branch is in the target, the job's TO DO ideas close and its documentation task is created, once. Running the command again on a job that already landed, or whose pull request is already open, says so and changes nothing. When the job's pull request was closed without being merged, landing it again opens a new pull request, with the same checks and a new title; the closed one stays as it is on GitHub. A branch under embargo (`sec/…`) never lands this way.
 
+## Use GitLab for one project
+
+The forge is a setting of each project: one project can land through GitHub while another lands through a GitLab instance, and a project with no setting stays on GitHub. Nothing is global.
+
+```text
+timon project set-integration my-app --forge gitlab --host gitlab.example.com \
+  --project-path group/subgroup/my-app --secret-identity GITLAB_API_TOKEN --target develop
+```
+
+- `--host` is a bare name: Timon always speaks https to it, and a scheme, a login, a port or a path is refused.
+- `--secret-identity` is the name of an identity in the Timon vault, never the token. Create it as an HTTP identity that sends the `PRIVATE-TOKEN` header and is allowed to reach the host. The daemon adds the token itself when it talks to GitLab, and it never appears in a log, an error or a mission's environment.
+- `--target` has no default on GitLab: name the branch your project merges into (its default branch on GitLab).
+- The branch prefix starts empty, so a branch can be named after its ticket.
+- Texts say "MR" for a GitLab project and "PR" for a GitHub one.
+
+This step only stores the setting and lets the daemon read from GitLab; opening and following merge requests comes next.
+
 ## Open the pull request
 
 When the job's work is merged into its integration branch, the agent (or you) asks Timon to open the pull request:

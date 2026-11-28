@@ -219,11 +219,13 @@ Projects (agent roles per project):
   timon project get-integration <slug> [--check]
                                              how the project's Kanban jobs land (local merge or pull request);
                                              --check asks gh which account the configured folder signs in as
-  timon project set-integration <slug> [--mode local|pr] [--remote NAME] [--target BRANCH] [--forge github]
+  timon project set-integration <slug> [--mode local|pr] [--remote NAME] [--target BRANCH] [--forge github|gitlab]
                        [--account LOGIN] [--gh-config-dir ABSOLUTE_PATH] [--branch-prefix PREFIX/]
+                       [--host GITLAB_HOST] [--project-path GROUP/PROJECT] [--secret-identity VAULT_NAME]
                        [--remote-url PUSH_URL] | --reset
                                              changes what you pass (needs projects:manage); an empty
-                                             --account, --gh-config-dir or --remote-url clears it
+                                             --account, --gh-config-dir, --project-path, --secret-identity
+                                             or --remote-url clears it. The forge is set per project
   timon project create <slug> [--name TEXT] [--cwd PATH] [--workspace NAME] [--create-workspace]
                        [--color #RRGGBB] [--icon TEXT] [--speech TEXT] [--kind TEXT] [--status TEXT]
                                              registers a project; the cwd must already exist on the host

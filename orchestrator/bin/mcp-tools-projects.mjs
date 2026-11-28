@@ -61,7 +61,7 @@ export const tools = [
       '`pr` needs `account`. `gh_config_dir` is an absolute folder inside the user\'s home that no agent can write; ' +
       '`remote_url` is the push URL the remote must have before a pull request is opened. ' +
       '`push_remote_url` is the push URL of a fork of the target, for an account that cannot push to it: the branch is pushed there and the pull request opens on the target from the fork. Creating the fork is a person\'s gesture in the app, never this tool. ' +
-      '`null` clears it, `account`, `remote_url` or `push_remote_url`. `reset: true` goes back to the local merge. Needs projects:manage.',
+      '`null` clears `account`, `remote_url`, `push_remote_url`, `project_path` or `secret_identity`. `reset: true` goes back to the local merge. Needs projects:manage.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -69,7 +69,10 @@ export const tools = [
         mode: { type: 'string', enum: ['local', 'pr'] },
         remote: { type: 'string', description: 'Git remote, default origin.' },
         target: { type: 'string', description: 'Branch of the remote the pull requests target, default main.' },
-        forge: { type: 'string', enum: ['github'] },
+        forge: { type: 'string', enum: ['github', 'gitlab'], description: 'Forge of THIS project (github or gitlab); there is no global forge. Moving to gitlab needs `target`, `host`.' },
+        host: { type: 'string', description: 'GitLab host, a bare name like gitlab.example.com (https is implied; no credentials, port or path).' },
+        project_path: { type: ['string', 'null'], description: 'GitLab project path, group/subgroup/project.' },
+        secret_identity: { type: ['string', 'null'], description: 'NAME of the vault identity holding the GitLab token (like GITLAB_API_TOKEN), never its value.' },
         account: { type: ['string', 'null'], description: 'GitHub login gh must sign in as.' },
         gh_config_dir: { type: ['string', 'null'], description: 'Absolute GH_CONFIG_DIR for this project.' },
         branch_prefix: { type: 'string', description: 'Prefix of integration branches, like feat/ or sec/.' },
@@ -176,7 +179,7 @@ export const handlers = {
     const path = `/api/projects/${enc(args.slug)}/integration`;
     if (args.reset) return await call('DELETE', path);
     const body = {};
-    for (const key of ['mode', 'remote', 'target', 'forge', 'account', 'gh_config_dir', 'branch_prefix', 'remote_url', 'push_remote_url']) {
+    for (const key of ['mode', 'remote', 'target', 'forge', 'account', 'gh_config_dir', 'branch_prefix', 'remote_url', 'push_remote_url', 'host', 'project_path', 'secret_identity']) {
       if (args[key] !== undefined) body[key] = args[key];
     }
     return await call('PUT', path, body);
