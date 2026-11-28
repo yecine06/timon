@@ -37,6 +37,7 @@ import { backendCapabilities, getBackend } from './backends/index.js';
 import { DEFAULT_BACKEND_CAPABILITIES } from './backends/types.js';
 import { agentConfig, agentDir, GLOBAL_INSTRUCTIONS_FILE, skillFile } from './paths.js';
 import { readGlobalInstructions } from './global-instructions.js';
+import { forgeContextOf, forgeProjectSlug } from './forge-prompt.js';
 import { redactText } from './secrets/redact.js';
 import { estimateTokens } from './summary.js';
 
@@ -303,7 +304,9 @@ export function buildInjections(
   // A display, not a launch: an agent whose provider is gone still shows its prompt.
   let backend: ReturnType<typeof getBackend>;
   try { backend = getBackend(cfg.backend); } catch { backend = getBackend(undefined); }
-  const segments = buildPromptSegments(agent, cfg, backend, missionText, parseExtraSkills(mission?.extra_skills));
+  const segments = buildPromptSegments(agent, cfg, backend, missionText, parseExtraSkills(mission?.extra_skills), {
+    forge: forgeContextOf(forgeProjectSlug(cfg)),
+  });
   const drafts = [...segments.flatMap((s) => draftsFor(agent, s)), ...projectFileDrafts(cfg.cwd)];
   const blocks = drafts.map((d, i): InjectionBlock => {
     const shown = mask(d.raw);

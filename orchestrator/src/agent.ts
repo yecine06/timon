@@ -32,8 +32,11 @@ import {
   dropAgentBrowserProfiles, holdAgentBrowserProfiles, resolveBrowserProfile, resolveMissionBrowserProfile,
   restoreAgentBrowserProfiles, revokeAgentBrowserGrants,
 } from './browser-profiles.js';
-import { projectOfTask, resolveBrowserProject, taskIdOfSource } from './browser-project.js';
+import { projectOfTask, registeredProjects, resolveBrowserProject, taskIdOfSource } from './browser-project.js';
 import { noteToolCalls, noteToolResults, type WriteScope } from './cross-project-writes.js';
+import {
+  forgeContextOf, forgeForcedSkills, forgePreambleSection, forgeProjectSlug, isForeignForgeSkill, type ForgeContext,
+} from './forge-prompt.js';
 import { dropAgentMemory, holdAgentMemory, restoreAgentMemory } from './agent-memory-trash.js';
 import { listProjects, readRoles, writeRoles, readProjectMemory } from './projects.js';
 import { buildGlobalDigest } from './global-digest.js';
@@ -752,6 +755,8 @@ type PreambleContext = {
    *  false, the tools the preamble names (`timon`, `timon_ask`) do not exist for
    *  this agent: promising them would make it call tools it does not have. */
   timonMcp: boolean;
+  /** The forge of the mission's project; null when it has no project. GitHub adds nothing. */
+  forge: ForgeContext | null;
 };
 
 /** How an agent talks to the others and starts work: MCP tools of `timon`. */
@@ -925,18 +930,28 @@ ${hostOsBullet()}
 - Read the instruction file at the root of your \`cwd\` (\`AGENTS.md\` or \`CLAUDE.md\`) before
   exploring; do not grep/glob/find the whole filesystem to get your bearings.
 ${ctx.vault ? vaultSection(ctx.vault) : ''}${ctx.grepai ? grepaiSection() : ''}
-## Browser, media, long commands
+${forgePreambleSection(ctx.forge)}## Browser, media, long commands
 
 ${ctx.timonMcp ? timonBrowserBullet() : timonBrowserBulletBare()}${ctx.timonMcp ? timonMediaBullets() : ''}- **NEVER start a process that does not end** from a shell tool (dev server, watcher,
   \`docker compose up\` without \`-d\`, \`tail -f\`, daemon), even "in the background": the turn stays
   attached to its output and freezes. That is ops: give the user the command, check whether it
   runs (process listing), bound a one-off with a timeout, use one-shot requests to check a service.
-${ctx.pilot && ctx.timonMcp ? pilotSection() : ''}
+${ctx.pilot && ctx.timonMcp ? pilotSection(ctx.forge) : ''}
 ${ctx.timonMcp ? timonOfficialTools() : ''}`;
 }
 
+/** The pull-request flow of a job, told to a pilot of a GitHub project (and of a project with no
+ *  setting). A GitLab project never reads it: its flow is the forge section of the preamble. */
+const PILOT_PULL_REQUEST_PARAGRAPH = `In a project that lands through pull requests it also returns \`integration\`: every task starts from
+its \`branch\` (\`--base\`), the last command creates the \`--landing pr\` task that opens the pull
+request, and you never merge the job into the target branch yourself: a person merges the pull request.
+A sequential job there starts with \`timon pr branch <branch>\`: code and commit only in the
+\`worktree\` it returns (never in the shared checkout), move the branch by reference after each
+commit, and end with that same \`--landing pr\` task; \`integration.note\` gives the exact gestures.
+`;
+
 /** Only for an agent that can hand work to others. */
-function pilotSection(): string {
+function pilotSection(forge: ForgeContext | null): string {
   return `
 ## Parallel split — for the mission the user drives
 
@@ -952,13 +967,7 @@ user can then pick models per group, the general settings staying the default �
 It returns \`{plan, commands, note?}\`: run \`commands\` as they are, filling the \`<...>\` templates;
 read \`note\`, it can contradict the ticked boxes. Models and fallbacks are set before the first
 task and apply to the series only, including the tasks the dispatcher creates itself.
-In a project that lands through pull requests it also returns \`integration\`: every task starts from
-its \`branch\` (\`--base\`), the last command creates the \`--landing pr\` task that opens the pull
-request, and you never merge the job into the target branch yourself: a person merges the pull request.
-A sequential job there starts with \`timon pr branch <branch>\`: code and commit only in the
-\`worktree\` it returns (never in the shared checkout), move the branch by reference after each
-commit, and end with that same \`--landing pr\` task; \`integration.note\` gives the exact gestures.
-
+${forge?.forge === 'gitlab' ? '' : PILOT_PULL_REQUEST_PARAGRAPH}
 | \`plan.mode\` | what you do |
 |---------------|-------------|
 | \`sequential-here\` | You code **in this mission**. No task, no \`timon spawn\`. |
@@ -1267,13 +1276,18 @@ export function parseExtraSkills(json: string | null | undefined): string[] {
 }
 
 /** The skills an agent spawns with, its attachments resolved (skill-attachments.ts). */
-export function resolveSpawnSkills(agentName: string, cfg: AgentConfig, forcedSkills: string[] = [], draft?: AgentSkillsDraft): ResolvedSkill[] {
+export function resolveSpawnSkills(
+  agentName: string, cfg: AgentConfig, forcedSkills: string[] = [], draft?: AgentSkillsDraft,
+  // The forge of the mission's project (the spawn resolves it once, with the task's project);
+  // left out, it is read from the agent's own project and cwd.
+  forge: ForgeContext | null = forgeContextOf(forgeProjectSlug(cfg)),
+): ResolvedSkill[] {
   return resolveAgentSkills({
     agent: agentName,
     project: cfg.project ?? projectFromCwd(cfg.cwd),
     role: cfg.role ?? null,
     draft,
-  }, forcedSkills);
+  }, forgeForcedSkills(forcedSkills, forge)).filter((s) => !isForeignForgeSkill(s.id, forge));
 }
 
 /** What one skill shows in the prompt: its body (`import`) or its catalogue line (`include`). */
@@ -1375,8 +1389,9 @@ export function buildSkillsBlock(
   forcedSkills: string[],
   caps: BackendCapabilities,
   draft?: AgentSkillsDraft,
+  forge?: ForgeContext | null,
 ): { block: string; skills: NonNullable<PromptSegment['skills']> } {
-  const resolved = resolveSpawnSkills(agentName, cfg, forcedSkills, draft);
+  const resolved = resolveSpawnSkills(agentName, cfg, forcedSkills, draft, forge);
   if (resolved.length === 0) return { block: '', skills: [] };
   const found = new Map(readSkillsContent(resolved.map((s) => s.id)).map((s) => [s.id, s.content]));
   const skills: NonNullable<PromptSegment['skills']> = [];
@@ -1433,7 +1448,11 @@ export type PromptSegment = {
 };
 
 /** What the agent editor holds unsaved and the prompt reads from storage otherwise. */
-export type PromptDraft = { skills?: AgentSkillsDraft; systemPrompt?: string };
+export type PromptDraft = {
+  skills?: AgentSkillsDraft; systemPrompt?: string;
+  /** The forge of the mission's project when the caller knows it better than the agent's cwd does. */
+  forge?: ForgeContext | null;
+};
 
 /**
  * The system prompt as an ordered list of segments. `buildEffectivePrompt` is
@@ -1452,7 +1471,8 @@ export function buildPromptSegments(
   // `model_override`), so this is the model that will actually run.
   const model = cfg.model ?? null;
   const base = withCurrentCloseFlags(draft.systemPrompt ?? loadSystemPrompt(agentName));
-  const { block: skillsBlock, skills } = buildSkillsBlock(agentName, cfg, forcedSkills, backendCapabilities(backend.name), draft.skills);
+  const forge = draft.forge !== undefined ? draft.forge : forgeContextOf(forgeProjectSlug(cfg));
+  const { block: skillsBlock, skills } = buildSkillsBlock(agentName, cfg, forcedSkills, backendCapabilities(backend.name), draft.skills, forge);
   // Role block: the role's default directives + the agent's custom ones.
   // Placed after the TIMON preamble and before system-prompt.md so the
   // model sees its trade first, then its specific personality. Memory comes
@@ -1487,6 +1507,7 @@ export function buildPromptSegments(
       pilot: cfg.orchestrator === true || cfg.role === 'orchestrator'
         || (Array.isArray(cfg.orchestrates) ? cfg.orchestrates.length > 0 : cfg.orchestrates === '*'),
       timonMcp: backendCapabilities(backend.name).timonMcp,
+      forge,
     }));
     push('backend', backendContextBlock(backend, model));
   }
@@ -1526,8 +1547,9 @@ export function buildEffectivePrompt(
   backend: Backend,
   missionText = '',
   forcedSkills: string[] = [],
+  forge?: ForgeContext | null,
 ): string {
-  const prompt = buildPromptSegments(agentName, cfg, backend, missionText, forcedSkills).map((s) => s.text).join('');
+  const prompt = buildPromptSegments(agentName, cfg, backend, missionText, forcedSkills, { forge }).map((s) => s.text).join('');
   if (settingBool('TIMON_LOG_SYSTEM_PROMPT')) {
     // 30k characters per spawn buried the daemon log's useful lines (TODO #343).
     // Masked here only: the file outlives the mission, the prompt itself goes out as written.
@@ -2366,6 +2388,9 @@ async function spawnTurn(args: {
   // kept apart from `cfg.skills`: they are pasted whole, whatever the
   // attachments say, where a checked skill only gets a catalogue line.
   const forcedSkills = parseExtraSkills(missionRow?.extra_skills);
+  // The forge of the project the mission works in, read once: the skills, their allowed tools and
+  // the preamble must agree on it. cfg.cwd is already the task's worktree here, so the task row speaks first.
+  const forge = forgeContextOf(forgeProjectSlug(cfg, missionRow?.task_id));
   applyMissionMcpServers(cfg, missionRow);
   // The conversion mission of a browser recording reads page data nobody vouches for (TODO #469):
   // it runs with Timon's own servers only — an agent's server or an account connector could write
@@ -2400,7 +2425,7 @@ async function spawnTurn(args: {
   // per-spawn extras. This way a skill (e.g. timon-task) carries its own
   // permission prerequisites without duplicating them on every agent.
   {
-    const skillAllowed = readSkillsAllowedTools(resolveSpawnSkills(agentName, cfg, forcedSkills).map((sk) => sk.id));
+    const skillAllowed = readSkillsAllowedTools(resolveSpawnSkills(agentName, cfg, forcedSkills, undefined, forge).map((sk) => sk.id));
     let extraAllowed: string[] = [];
     if (missionRow?.extra_allowed_tools) {
       try {
@@ -2426,7 +2451,7 @@ async function spawnTurn(args: {
     agent: agentName, missionId, mode: cfg.permission_mode, permissionModel: backend.permissionModel,
     allowed: cfg.allowed_tools, modeSource: missionRow?.permission_mode_override ? 'mission' : 'agent',
   });
-  const systemPrompt = buildEffectivePrompt(agentName, cfg, backend, message, forcedSkills);
+  const systemPrompt = buildEffectivePrompt(agentName, cfg, backend, message, forcedSkills, forge);
 
   // Resolve memory dir based on scope. Create it if needed.
   const scope = cfg.memory_scope ?? 'NONE';
