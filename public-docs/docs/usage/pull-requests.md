@@ -118,15 +118,15 @@ The forge is a setting of each project: one project can land through GitHub whil
 
 ```text
 timon project set-integration my-app --forge gitlab --host gitlab.example.com \
-  --project-path group/subgroup/my-app --secret-identity GITLAB_API_TOKEN --target develop
+  --project-path group/subgroup/my-app --secret-identity GITLAB_TOKEN --target develop
 ```
 
 - `--host` is a bare name: Timon always speaks https to it, and a scheme, a login, a port or a path is refused.
 - `--secret-identity` is the name of an identity in the Timon vault, never the token. Create it as an HTTP identity that sends the `PRIVATE-TOKEN` header and is allowed to reach the host. The daemon adds the token itself when it talks to GitLab, and it never appears in a log, an error or a mission's environment.
 - `--target` has no default on GitLab: name the branch your project merges into (its default branch on GitLab).
-- The branch prefix starts empty, so a branch can be named after its ticket.
+- The branch prefix starts empty, so your project can name branches as it likes.
 - Texts say "MR" for a GitLab project and "PR" for a GitHub one.
-- The agents follow the forge of the project they work in, and nothing else. On a GitLab project a mission is told to speak of merge requests, to merge into the project's own `--target`, to name branches after the ticket (and to block the task when there is none), to use the GitLab API through the vault identity, to wait for the pipeline of the merge request's head before a review, and never to push to a protected branch, force-push, merge, start a deployment or change a CI variable or a project setting. It also gets the skills `selp-dev-workflow` and `selp-gitlab-mr` when your skills hold them. The task protocol skills (`timon-task`, `timon-worktree`) are worded the same way: on a GitLab project they carry no pull request landing and no `gh`, and the GitHub-only `git-publish` skill is left out. A GitHub project, or one with no setting, gets none of this, never those two skills, and its task skills unchanged.
+- The agents follow the forge of the project they work in, and nothing else. On a GitLab project a mission is told to speak of merge requests, to merge into the project's own `--target`, to use the GitLab API through the vault identity, to wait for the pipeline of the merge request's head before a review, and never to push to a branch GitLab protects on that project (when the list cannot be read, it does not push), force-push, merge, start a deployment or change a CI variable or a project setting. Any ticket or branch-naming rule, and the skills that describe your own flow, belong to your project's configuration: attach them to the project or the agent like any other skill. The task protocol skills (`timon-task`, `timon-worktree`) are worded for merge requests: on a GitLab project they carry no pull request landing and no `gh`, and the GitHub-only `git-publish` skill is left out. A GitHub project, or one with no setting, gets none of this, and its task skills unchanged.
 
 This step only stores the setting and lets the daemon read from GitLab; opening and following merge requests comes next.
 
