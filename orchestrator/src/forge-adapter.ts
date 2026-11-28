@@ -7,19 +7,21 @@
  */
 import type { ForgeRunners } from './host/forge.js';
 import { forgeVocabulary, githubProvider, type ForgeProvider, type ForgeVocabulary } from './host/forge-provider.js';
+import { gitlabReader, type GitlabReader } from './gitlab-read.js';
 import { gitlabClient, type GitlabClient, type GitlabClientDeps } from './gitlab-client.js';
 import type { ProjectIntegration } from './project-integration.js';
 
 export type ForgeAdapter =
   | { forge: 'github'; vocabulary: Readonly<ForgeVocabulary>; provider: ForgeProvider }
-  | { forge: 'gitlab'; vocabulary: Readonly<ForgeVocabulary>; client: GitlabClient };
+  | { forge: 'gitlab'; vocabulary: Readonly<ForgeVocabulary>; client: GitlabClient; reader: GitlabReader };
 
 export type ForgeAdapterDeps = { runners?: ForgeRunners; gitlab?: GitlabClientDeps };
 
 /** `slug` is the Timon project: the vault checks the identity's grant against it. */
 export function forgeAdapterFor(integration: ProjectIntegration, slug: string, deps: ForgeAdapterDeps = {}): ForgeAdapter {
   if (integration.forge === 'gitlab') {
-    return { forge: 'gitlab', vocabulary: forgeVocabulary('gitlab'), client: gitlabClient(integration, slug, deps.gitlab) };
+    const client = gitlabClient(integration, slug, deps.gitlab);
+    return { forge: 'gitlab', vocabulary: forgeVocabulary('gitlab'), client, reader: gitlabReader(client, integration.project_path) };
   }
   return { forge: 'github', vocabulary: forgeVocabulary('github'), provider: githubProvider(integration.gh_config_dir, deps.runners) };
 }
