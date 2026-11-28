@@ -1594,6 +1594,16 @@
       "blocked": "Blocked",
       "blockedEmpty": "Nothing blocked"
     },
+    "mergeRequest": {
+      "label": "Pull / merge request",
+      "open": "Open {label} in a new tab",
+      "pipeline": "pipeline {status}",
+      "state": {
+        "open": "open",
+        "merged": "merged",
+        "closed": "closed"
+      }
+    },
     "card": {
       "running": "Running",
       "runningJustNow": "just started",
