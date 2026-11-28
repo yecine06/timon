@@ -15,7 +15,7 @@
  * this module can push, merge a request, change a CI variable or a project
  * setting. Writes arrive with the steps that need them, each narrowly.
  */
-import { brokerHttpCall, BrokerDeniedError, type BrokerDeps } from './secrets/broker.js';
+import { brokerHttpCallWithHeaders, BrokerDeniedError, type BrokerDeps } from './secrets/broker.js';
 import { dbApi } from './db.js';
 import { parseBrokerSpec, isHostAllowed } from './secrets/broker-spec.js';
 import type { GitlabIntegration } from './project-integration.js';
@@ -37,7 +37,28 @@ export const GITLAB_TOKEN_HEADER = 'private-token';
 export type GitlabClientDeps = BrokerDeps & {
   /** Stands in for the vault lookup of the identity's spec in tests. */
   specOf?: (identity: string) => string | null;
+  /** Stands in for the wait between two tries of a rate-limited call. */
+  sleep?: (ms: number) => Promise<void>;
 };
+
+/** Tries after the first one when GitLab answers 429. */
+export const RATE_LIMIT_RETRIES = 3;
+/** Longest pause honoured between two tries, whatever `Retry-After` asks. */
+export const RATE_LIMIT_MAX_WAIT_MS = 30_000;
+/** Page size GitLab accepts at most. */
+export const GITLAB_PAGE_SIZE = 100;
+/** Pages read for one list: a bound, not a promise to read everything. */
+export const GITLAB_MAX_PAGES = 10;
+
+/** One list read to its end, or to the page bound (`truncated`). */
+export type GitlabList = { items: unknown[]; truncated: boolean };
+
+/** The pause before the next try: `Retry-After` seconds when GitLab sent a number, else 1s, 2s, 4s; never above the cap. */
+export function retryDelayMs(header: string | undefined, attempt: number): number {
+  const seconds = header !== undefined && /^\d{1,6}$/.test(header.trim()) ? Number(header.trim()) : null;
+  const ms = seconds !== null ? seconds * 1000 : 1000 * 2 ** attempt;
+  return Math.min(ms, RATE_LIMIT_MAX_WAIT_MS);
+}
 
 /** What the setting must carry for the client to exist at all. */
 export type GitlabTarget = Pick<GitlabIntegration, 'host' | 'secret_identity' | 'project_path'>;
@@ -46,6 +67,8 @@ export interface GitlabClient {
   readonly host: string;
   /** GET `path` below `/api/v4`; the answer parsed as JSON. */
   get(path: string): Promise<unknown>;
+  /** GET a list below `/api/v4`, `per_page=100`, following `X-Next-Page`. */
+  getAll(path: string): Promise<GitlabList>;
   /** The project's metadata, `default_branch` included: how a target branch is
    *  read from GitLab instead of assumed. */
   project(): Promise<{ default_branch: string | null; path_with_namespace: string }>;
@@ -95,34 +118,55 @@ function vaultSpecOf(identity: string): string | null {
  * project is not reachable from this one.
  */
 export function gitlabClient(setting: GitlabTarget, project: string | null, deps: GitlabClientDeps = {}): GitlabClient {
-  const { specOf, ...brokerDeps } = deps;
+  const { specOf, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), ...brokerDeps } = deps;
   const identity = setting.secret_identity;
-  const get = async (path: string): Promise<unknown> => {
+  const getPage = async (path: string): Promise<{ body: unknown; next: string | null }> => {
     if (!identity) throw new GitlabError('identity_missing', 'the project names no vault identity (secret_identity)');
     if (!path.startsWith('/')) throw new GitlabError('unexpected_answer', 'GitLab path must start with "/"');
     const endpoint = `/api/v4${path}`;
     const problem = gitlabIdentityProblem(setting, (specOf ?? vaultSpecOf)(identity));
     if (problem) throw new GitlabError('identity_unusable', problem);
     let out;
-    try {
-      out = await brokerHttpCall(
-        { identity, method: 'GET', host: setting.host, path: endpoint, headers: { accept: 'application/json' } },
-        { project }, brokerDeps,
-      );
-    } catch (err) {
-      // The broker words its refusals itself and never with the value; the
-      // provider's own message is not relayed.
-      if (err instanceof BrokerDeniedError) throw new GitlabError('identity_unusable', `the vault refused ${identity}: ${err.code}`);
-      throw new GitlabError('transport', `could not reach ${setting.host}`);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        out = await brokerHttpCallWithHeaders(
+          { identity, method: 'GET', host: setting.host, path: endpoint, headers: { accept: 'application/json' } },
+          { project }, brokerDeps,
+        );
+      } catch (err) {
+        // The broker words its refusals itself and never with the value; the
+        // provider's own message is not relayed.
+        if (err instanceof BrokerDeniedError) throw new GitlabError('identity_unusable', `the vault refused ${identity}: ${err.code}`);
+        throw new GitlabError('transport', `could not reach ${setting.host}`);
+      }
+      if (out.status !== 429 || attempt >= RATE_LIMIT_RETRIES) break;
+      await sleep(retryDelayMs(out.headers['retry-after'], attempt));
     }
     if (out.status < 200 || out.status >= 300) throw refusal(out.status, endpoint);
-    try { return JSON.parse(out.body); } catch {
+    let body: unknown;
+    try { body = JSON.parse(out.body); } catch {
       throw new GitlabError('unexpected_answer', `GitLab answered something that is not JSON on ${endpoint}`, out.status);
     }
+    const next = out.headers['x-next-page'];
+    return { body, next: next !== undefined && /^[1-9]\d{0,5}$/.test(next) ? next : null };
+  };
+  const get = async (path: string): Promise<unknown> => (await getPage(path)).body;
+  const getAll = async (path: string): Promise<GitlabList> => {
+    const sep = path.includes('?') ? '&' : '?';
+    const items: unknown[] = [];
+    let page: string | null = '1';
+    for (let read = 0; page !== null && read < GITLAB_MAX_PAGES; read += 1) {
+      const got = await getPage(`${path}${sep}per_page=${GITLAB_PAGE_SIZE}&page=${page}`);
+      if (!Array.isArray(got.body)) throw new GitlabError('unexpected_answer', `GitLab did not answer a list on /api/v4${path}`);
+      items.push(...got.body);
+      page = got.next;
+    }
+    return { items, truncated: page !== null };
   };
   return {
     host: setting.host,
     get,
+    getAll,
     async project() {
       if (!setting.project_path) throw new GitlabError('identity_missing', 'the project names no GitLab project path (project_path)');
       const body = await get(`/projects/${encodeProjectPath(setting.project_path)}`);
