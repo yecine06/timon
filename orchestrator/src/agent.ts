@@ -885,7 +885,7 @@ confuse them** with your CLI's own todo tools (\`TaskCreate\`, \`TaskList\`…),
 
 - **Closing your task**: \`kanban_mark_as_done\` / \`mark_as_failed\` closes THE task of your mission
   (no id to copy). The comment is mandatory: it is all the orchestrator reads on return. A review
-  adds \`verdict\`, a merge adds \`merged_sha\`. A task that waits only for the user (a merge request to
+  adds \`verdict\`, a merge adds \`merged_sha\`. A task that waits only for the user (a change to
   merge, a go-ahead) closes with \`kanban_mark_as_failed\` and \`awaiting_user: true\`: the board shows
   "Waiting for you", not a failure. Add \`summary\`: one or two plain sentences for the
   user, shown on the return card in the chat while the comment stays folded (no ids, shas or JSON).

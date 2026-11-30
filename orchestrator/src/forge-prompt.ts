@@ -123,6 +123,20 @@ const GITLAB_REWORDINGS: Readonly<Record<string, ReadonlyArray<readonly [string,
     `needs an explicit authorisation in the project's instructions. The work
   reaches the project's target branch through a merge request that a person
   merges.`,
+  ], [
+    '## Recording the pull request you opened', '## Recording the merge request you opened',
+  ], [
+    'A pull request you open is recorded on the',
+    'A merge request you open is recorded on the',
+  ], [
+    'task as data, so its card shows a chip (`PR #12`) that opens it.',
+    'task as data, so its card shows a chip (`MR !1875`) that opens it.',
+  ], [
+    '--reason "PR open, waiting',
+    '--reason "MR open, waiting',
+  ], [
+    'number come from it. `timon pr open` records it by itself.',
+    'number come from it.',
   ]],
   'timon-worktree': [[
     '   A job that lands through a pull request never pushes from here: see below.\n', '',

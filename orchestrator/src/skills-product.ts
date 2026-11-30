@@ -453,15 +453,15 @@ timon task block <TASK_ID> --reason "Precise reason"
 Use BLOCKED when you cannot go on without a human, or when an external
 dependency is not met.
 
-## Recording the pull / merge request you opened
+## Recording the pull request you opened
 
-A pull request (GitHub) or merge request (GitLab) you open is recorded on the
-task as data, so its card shows a chip (\`MR !1875\`, \`PR #12\`) that opens it.
+A pull request you open is recorded on the
+task as data, so its card shows a chip (\`PR #12\`) that opens it.
 Do not leave its URL in free text only. Pass it when you close or block the
 task, or in a \`timon task update\`:
 
 \`\`\`bash
-timon task block <TASK_ID> --reason "MR open, waiting for a person to merge it" --mr-url <url>
+timon task block <TASK_ID> --reason "PR open, waiting for a person to merge it" --mr-url <url>
 timon task mark-as-done --comment "…" --mr-url <url> [--mr-state open|merged|closed] [--mr-pipeline success]
 \`\`\`
 
@@ -471,7 +471,7 @@ The MCP tools \`kanban_update\`, \`kanban_mark_as_done\` and
 number come from it. \`timon pr open\` records it by itself.
 
 **Waiting only for a person is not a failure.** When the single thing missing
-is an action of the user (a merge request or pull request to merge, a
+is an action of the user (a change to merge, a
 validation, a decision), add \`--awaiting-user\` and say in the reason exactly
 what they must do. The board then shows an amber "Waiting for you" badge
 instead of a red "Blocked", and the user can filter on it. The task stays
