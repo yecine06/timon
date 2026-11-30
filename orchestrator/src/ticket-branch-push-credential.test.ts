@@ -33,13 +33,16 @@ const port = (server.address() as AddressInfo).port;
 after(() => { server.close(); });
 
 const workdir = mkdtempSync(join(tmpdir(), 'tbp-cred-'));
+// An empty file instead of /dev/null, which does not exist on Windows.
+const emptyGitConfig = join(workdir, 'empty.gitconfig');
+writeFileSync(emptyGitConfig, '');
 after(() => rmSync(workdir, { recursive: true, force: true }));
 
 function setup(withIdentity: boolean, grantAgent: string | null = null) {
   const slug = `tbc-${randomUUID().slice(0, 8)}`;
   const repo = join(workdir, slug);
   mkdirSync(repo);
-  const git = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+  const git = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe', env: { ...process.env, GIT_CONFIG_GLOBAL: emptyGitConfig, GIT_CONFIG_NOSYSTEM: '1' } });
   git('init', '-q');
   git('-c', 'user.email=a@b.c', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
   git('remote', 'add', 'origin', `http://127.0.0.1:${port}/group/repo.git`);
@@ -72,7 +75,7 @@ test('git reads the project token from the vault and the forge sees it, in no ar
     git: async (args, env) => {
       seenArgs.push(args);
       const { getHost } = await import('./host/index.js');
-      return getHost().execAsync('git', args, { env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }, timeout: 60_000, windowsHide: true });
+      return getHost().execAsync('git', args, { env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: emptyGitConfig, GIT_CONFIG_NOSYSTEM: '1' }, timeout: 60_000, windowsHide: true });
     },
   });
   assert.ok(seen.includes(`Basic ${Buffer.from(`${USER}:${TOKEN}`).toString('base64')}`), 'the forge received the Basic credential');
