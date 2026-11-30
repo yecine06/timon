@@ -204,7 +204,7 @@ test('settings stored by an earlier version read unchanged, GitHub stays GitHub'
   const slug = project('timon-core');
   const stored = {
     mode: 'pr', remote: 'origin', target: 'main', forge: 'github', account: 'ai-bot', gh_config_dir: ghDir,
-    branch_prefix: 'feat/', remote_url: 'git@github.com:ai-timon/timon.git', contributor_conflicts: 'ask',
+    branch_prefix: 'feat/', remote_url: 'git@github.com:ai-timon/timon.git', contributor_conflicts: 'ask', push_remote_url: null,
   };
   dbApi.setProjectIntegration(slug, JSON.stringify(stored));
   const read = readProjectIntegration(slug);
