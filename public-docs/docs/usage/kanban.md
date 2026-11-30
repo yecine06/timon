@@ -391,6 +391,8 @@ The daemon pushes only when everything below holds, and refuses the request othe
 
 Every push the daemon makes is recorded in the audit log.
 
+For an https remote (a GitLab server, for instance), the daemon has no terminal to ask for a password. It looks in the secrets vault for a **git** identity covering the remote's host and granted to the project, and gives it to that one `git push` through a temporary credential helper. The token is never written in a URL, a file, a command line or a log, and the helper answers for that host only. If no identity covers the host, the push runs as before; if one exists but the project has no grant on it, the request is refused with that reason. SSH remotes use their key as usual.
+
 ## A task waiting on you
 
 When the agent of a running task asks for a permission or asks you a question, its card says **Waiting for a permission (Bash) for 3 min**, or **Waiting for an answer**, followed by the time left before the request is refused automatically (an unattended task does not wait forever). Hover the line to see whether other requests wait behind it. The task's detail shows the same line under its status. Both change as soon as a request is raised, answered or refused. The card names the tool only: the command itself, and the Allow and Deny buttons, are in the task's mission, which the card's open-mission button reaches.

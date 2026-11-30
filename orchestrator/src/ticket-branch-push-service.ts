@@ -14,6 +14,7 @@ import { dbApi } from './db.js';
 import { getHost } from './host/index.js';
 import type { ExecResult } from './host/types.js';
 import { redactedOutput } from './host/forge.js';
+import { lookupPushCredential, type PushCredential } from './ticket-branch-push-credential.js';
 import { readProjectIntegration } from './project-integration.js';
 import { taskProjectSlug } from './task-project.js';
 import {
@@ -22,14 +23,15 @@ import {
 
 export type TicketPushRefusalCode =
   | 'push_not_merger' | 'push_wrong_task' | 'push_no_project' | 'push_not_covered' | 'push_source_missing'
-  | 'push_rejected' | 'push_failed';
+  | 'push_rejected' | 'push_failed' | 'push_credential_refused';
 
 export type TicketPushOutcome =
   | { ok: true; remote: string; branch: string; source: string }
   | { ok: false; status: number; code: TicketPushRefusalCode; reason: string };
 
 export type TicketPushDeps = {
-  git?: (args: string[]) => Promise<ExecResult>;
+  /** `env` is added to the environment of the git child (the credential of an https remote). */
+  git?: (args: string[], env?: Record<string, string>) => Promise<ExecResult>;
   audit?: (action: string, target: string) => void;
 };
 
@@ -80,17 +82,28 @@ export async function pushTicketBranch(
   if (!checked.ok) return refusal(403, 'push_not_covered', checked.reason);
   const push: TicketPush = checked.push;
 
-  const git = deps.git ?? ((args: string[]) => getHost().execAsync('git', args, {
+  const git = deps.git ?? ((args: string[], env?: Record<string, string>) => getHost().execAsync('git', args, {
     // No terminal behind the daemon: fail rather than wait for a password.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000, windowsHide: true,
+    env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000, windowsHide: true,
   }));
   const exists = await git(['-C', cwd, 'rev-parse', '--verify', '--quiet', `refs/heads/${push.src}`]).catch(() => null);
   if (!exists || exists.code !== 0) return refusal(409, 'push_source_missing', `${push.src} does not exist in the repository`);
 
+  // An https remote needs the project's token from the vault, handed to this
+  // one git process (`ticket-branch-push-credential.ts`); ssh needs nothing.
+  const url = await git(['-C', cwd, 'remote', 'get-url', push.remote]).catch(() => null);
+  const lookup = url && url.code === 0
+    ? lookupPushCredential(url.stdout.trim(), { missionId: input.missionId, agent: mission.agent_name, project: project.slug })
+    : { kind: 'none' as const };
+  if (lookup.kind === 'refused') return refusal(403, 'push_credential_refused', lookup.reason);
+  const credential: PushCredential | null = lookup.kind === 'ready' ? lookup.credential : null;
+
   deps.audit?.('task.push_branch', `${project.slug}:${push.src}->${push.remote}/${push.dst}`);
-  const run = await git(ticketPushArguments(push, cwd)).catch((err: Error): ExecResult => ({ code: 1, stdout: '', stderr: err.message }));
+  const pushArgs = ticketPushArguments(push, cwd);
+  const run = await (credential ? git([...credential.configArgs, ...pushArgs], credential.env) : git(pushArgs)).catch((err: Error): ExecResult => ({ code: 1, stdout: '', stderr: err.message }));
   if (run.code === 0) return { ok: true, remote: push.remote, branch: push.dst, source: push.src };
-  const said = redactedOutput(run.stderr || run.stdout) || `git push failed (code ${run.code})`;
+  const raw = run.stderr || run.stdout;
+  const said = redactedOutput(credential ? credential.scrub(raw) : raw) || `git push failed (code ${run.code})`;
   const rejected = /\[rejected\]|non-fast-forward|fetch first/i.test(run.stderr);
   return refusal(rejected ? 409 : 502, rejected ? 'push_rejected' : 'push_failed', said);
 }
