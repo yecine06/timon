@@ -154,12 +154,14 @@ Tasks (Kanban backlog):
                    [--extra-skills s1,s2] [--extra-mcp mcp1,mcp2]
                    [--allow "Bash(timon:*),Read(/tmp/*)"]
   timon task done <id> [--comment TEXT | --comment-file PATH | --comment-stdin] [--merged-sha SHA] [--summary TEXT]
-  timon task block <id> --reason TEXT
+  timon task block <id> --reason TEXT [--awaiting-user]
+                                               --awaiting-user: the task waits only for a person (the board shows "Waiting for you")
   timon task mark-as-done [id] --comment TEXT|--comment-file PATH|--comment-stdin [--verdict pass|changes_requested] [--merged-sha SHA] [--summary TEXT]
                                                closes THE current mission's task (no id to copy)
   timon task mark-merged <id> --sha SHA [--comment TEXT]
                                                branch merged outside Timon: records its merge commit
-  timon task mark-as-failed [id] --reason TEXT closes it as BLOCKED
+  timon task mark-as-failed [id] --reason TEXT [--awaiting-user]
+                                               closes it as BLOCKED (--awaiting-user: waits only for a person)
   timon task attach <id> --series ID|current   attaches the task's chain (root, reviews, merge, doc)
                                                to a series and its pilot; current = this mission
   timon task update <id> [--status ...] [--priority N] [--title ...] [--agent ...] [--type ...]
@@ -217,11 +219,13 @@ Projects (agent roles per project):
   timon project get-integration <slug> [--check]
                                              how the project's Kanban jobs land (local merge or pull request);
                                              --check asks gh which account the configured folder signs in as
-  timon project set-integration <slug> [--mode local|pr] [--remote NAME] [--target BRANCH] [--forge github]
+  timon project set-integration <slug> [--mode local|pr] [--remote NAME] [--target BRANCH] [--forge github|gitlab]
                        [--account LOGIN] [--gh-config-dir ABSOLUTE_PATH] [--branch-prefix PREFIX/]
+                       [--host GITLAB_HOST] [--project-path GROUP/PROJECT] [--secret-identity VAULT_NAME]
                        [--remote-url PUSH_URL] | --reset
                                              changes what you pass (needs projects:manage); an empty
-                                             --account, --gh-config-dir or --remote-url clears it
+                                             --account, --gh-config-dir, --project-path, --secret-identity
+                                             or --remote-url clears it. The forge is set per project
   timon project create <slug> [--name TEXT] [--cwd PATH] [--workspace NAME] [--create-workspace]
                        [--color #RRGGBB] [--icon TEXT] [--speech TEXT] [--kind TEXT] [--status TEXT]
                                              registers a project; the cwd must already exist on the host
@@ -762,16 +766,16 @@ usage: timon task mark-as-done [id] --comment TEXT | --comment-file PATH | --com
        [--verdict pass|changes_requested] [--merged-sha SHA] [--summary TEXT]
 ```
 
-### timon task mark-as-failed [id] --reason TEXT
+### timon task mark-as-failed [id] --reason TEXT [--awaiting-user]
 
 ```text
-usage: timon task mark-as-failed [id] --reason TEXT
+usage: timon task mark-as-failed [id] --reason TEXT [--awaiting-user]
 ```
 
 ### timon task block id --reason ...
 
 ```text
-usage: timon task block <id> --reason ...
+usage: timon task block <id> --reason ... [--awaiting-user]
 ```
 
 ### timon task update id [--status ...] [--priority N] [--title ...] …

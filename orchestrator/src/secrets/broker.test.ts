@@ -8,7 +8,7 @@ import '../test-home.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dbApi } from '../db.js';
-import { brokerGitCredential, brokerHttpCall, BrokerDeniedError, MAX_BODY } from './broker.js';
+import { brokerGitCredential, brokerHttpCall, brokerHttpCallWithHeaders, BrokerDeniedError, MAX_BODY } from './broker.js';
 import { resolveBrokerSecret, resolveSecretsFor } from './resolve.js';
 
 const VALUE = 'ghp_a_long_enough_token_value';
@@ -43,6 +43,17 @@ const deps = (fetchImpl?: typeof fetch) => ({
 });
 
 const caller = { missionId: 'm-1', agent: 'timon.coder', project: 'timon' };
+
+test('only the pagination and back-off headers come back, and brokerHttpCall keeps its narrow result', async () => {
+  const secret = brokered();
+  const answer = async () => new Response('[]', {
+    status: 200, headers: { 'x-next-page': '3', 'retry-after': '2', 'set-cookie': `s=${VALUE}`, 'x-debug': VALUE },
+  });
+  const wide = await brokerHttpCallWithHeaders({ identity: secret.name, path: '/user' }, caller, deps(answer));
+  assert.deepEqual(wide.headers, { 'x-next-page': '3', 'retry-after': '2' });
+  const narrow = await brokerHttpCall({ identity: secret.name, path: '/user' }, caller, deps(answer));
+  assert.equal('headers' in narrow, false);
+});
 
 test('an allowlisted call goes through, the token rides in the header, the agent gets none of it', async () => {
   const secret = brokered();

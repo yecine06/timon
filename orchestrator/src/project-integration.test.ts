@@ -144,3 +144,102 @@ test('a meta edit leaves the setting alone', () => {
   dbApi.upsertProject(slug, { name: 'Renamed' });
   assert.equal(readProjectIntegration(slug).integration.mode, 'pr');
 });
+
+// GitLab and GitHub side by side: the forge is the project's own.
+
+const gitlabBody = {
+  forge: 'gitlab', host: 'gitlab.example.com', target: 'develop', secret_identity: 'GITLAB_TOKEN', project_path: 'group/app', mode: 'pr',
+};
+
+test('a GitLab setting keeps a vault reference, a bare host and the target named by the person', () => {
+  const slug = project('gitlab-example');
+  const written = updateProjectIntegration(slug, gitlabBody, { home });
+  assert.equal(written.forge, 'gitlab');
+  assert.equal(written.forge === 'gitlab' && written.host, 'gitlab.example.com');
+  assert.equal(written.target, 'develop');
+  assert.equal(written.branch_prefix, '');
+  assert.equal(written.account, null);
+  assert.equal(readProjectIntegration(slug).integration.forge, 'gitlab');
+  assert.equal(String(dbApi.getProjectRow(slug)?.integration).includes('glpat'), false);
+});
+
+test('GitLab has no silent target and refuses a host that is not a bare https name', () => {
+  const slug = project('gitlab-strict');
+  const { target: _t, ...noTarget } = gitlabBody;
+  assert.throws(() => updateProjectIntegration(slug, noTarget, { home }), /target is required/);
+  for (const host of ['http://gitlab.example.com', 'https://user:tok@gitlab.example.com', 'https://gitlab.example.com/group', 'gitlab.example.com:8443', 'gitlab.example.com/x', 'localhost', 'a b.example.com']) {
+    assert.throws(() => updateProjectIntegration(slug, { ...gitlabBody, host }, { home }), ProjectIntegrationError, host);
+  }
+  for (const secret_identity of ['glpat-realtokenvalue', 'lower_case', '']) {
+    assert.throws(() => updateProjectIntegration(slug, { ...gitlabBody, secret_identity }, { home }), ProjectIntegrationError, secret_identity);
+  }
+  for (const project_path of ['onlyone', 'a/../b', 'a/b.git', '/a/b']) {
+    assert.throws(() => updateProjectIntegration(slug, { ...gitlabBody, project_path }, { home }), ProjectIntegrationError, project_path);
+  }
+  assert.throws(() => updateProjectIntegration(slug, { ...gitlabBody, account: 'ai-bot' }, { home }), ProjectIntegrationError);
+  assert.throws(() => updateProjectIntegration(slug, { ...gitlabBody, secret_identity: null }, { home }), /secret_identity/);
+  assert.equal(readProjectIntegration(slug).configured, false);
+});
+
+test('GitLab subgroups and a ticket-named branch format are accepted', () => {
+  const slug = project('gitlab-sub');
+  const written = updateProjectIntegration(slug, { ...gitlabBody, project_path: 'it/infra/team/app', mode: 'local' }, { home });
+  assert.equal(written.forge === 'gitlab' && written.project_path, 'it/infra/team/app');
+  assert.equal(updateProjectIntegration(slug, { branch_prefix: '' }, { home }).branch_prefix, '');
+});
+
+test('the forge is detected from remote_url on a row that has none, and defaults to GitHub', () => {
+  const read = (json: object) => {
+    const slug = project(`legacy-${Math.random().toString(36).slice(2)}`);
+    dbApi.setProjectIntegration(slug, JSON.stringify(json));
+    return readProjectIntegration(slug);
+  };
+  const base = { mode: 'local', remote: 'origin', target: 'main', account: null, gh_config_dir: null, branch_prefix: 'feat/' };
+  assert.equal(read({ ...base }).integration.forge, 'github');
+  assert.equal(read({ ...base, remote_url: 'git@github.com:acme/app.git' }).integration.forge, 'github');
+  assert.equal(read({ ...base, remote_url: 'https://gitlab.example.com/group/app.git' }).invalid !== undefined, true);
+});
+
+test('settings stored by an earlier version read unchanged, GitHub stays GitHub', () => {
+  const slug = project('timon-core');
+  const stored = {
+    mode: 'pr', remote: 'origin', target: 'main', forge: 'github', account: 'ai-bot', gh_config_dir: ghDir,
+    branch_prefix: 'feat/', remote_url: 'git@github.com:ai-timon/timon.git', contributor_conflicts: 'ask', push_remote_url: null,
+  };
+  dbApi.setProjectIntegration(slug, JSON.stringify(stored));
+  const read = readProjectIntegration(slug);
+  assert.equal(read.invalid, undefined);
+  assert.deepEqual(read.integration, stored);
+  assert.equal(readProjectIntegration(project('never-set')).integration.forge, 'github');
+});
+
+test('two projects, one per forge, are configured at once without touching each other', () => {
+  const gh = project('both-github');
+  const gl = project('both-gitlab');
+  updateProjectIntegration(gh, { mode: 'pr', account: 'ai-bot', gh_config_dir: ghDir }, { home });
+  updateProjectIntegration(gl, gitlabBody, { home });
+  updateProjectIntegration(gh, { target: 'release' }, { home });
+  updateProjectIntegration(gl, { target: 'main-gitlab' }, { home });
+  const a = readProjectIntegration(gh).integration;
+  const b = readProjectIntegration(gl).integration;
+  assert.equal(a.forge, 'github');
+  assert.equal(a.account, 'ai-bot');
+  assert.equal(a.target, 'release');
+  assert.equal(a.branch_prefix, 'feat/');
+  assert.equal(b.forge, 'gitlab');
+  assert.equal(b.target, 'main-gitlab');
+  assert.equal(b.forge === 'gitlab' && b.secret_identity, 'GITLAB_TOKEN');
+  clearProjectIntegration(gl);
+  assert.equal(readProjectIntegration(gh).integration.account, 'ai-bot');
+});
+
+test('moving a project between forges drops the other forge\'s fields', () => {
+  const slug = project('moving');
+  updateProjectIntegration(slug, { account: 'ai-bot' }, { home });
+  const moved = updateProjectIntegration(slug, { forge: 'gitlab', host: 'gitlab.example.com', target: 'develop' }, { home });
+  assert.equal(moved.account, null);
+  const back = updateProjectIntegration(slug, { forge: 'github' }, { home });
+  assert.equal(back.forge, 'github');
+  assert.equal(back.branch_prefix, 'feat/');
+  assert.equal(back.forge === 'github' && 'host' in back, false);
+});
